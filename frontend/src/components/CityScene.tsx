@@ -13,6 +13,8 @@ import {
 } from "../types";
 import {
   BuildingMetadata,
+  inferElGolfSectorForPoint,
+  inferNunoaSectorForPoint,
   isMeshInteractive,
   isNonInteractiveGlbName,
   isParkId,
@@ -681,6 +683,13 @@ function ExternalGlbModel({
   const originalMatState = useRef<
     Map<THREE.MeshStandardMaterial, { color: THREE.Color; transparent: boolean; opacity: number }>
   >(new Map());
+  const glbTransformRef = useRef<{
+    scale: number;
+    posX: number;
+    posZ: number;
+    isNunoa: boolean;
+    plazaNunoaCenter: THREE.Vector3 | null;
+  } | null>(null);
   const onMeshesDiscoveredRef = useRef(onMeshesDiscovered);
   const onCatalogBuiltRef = useRef(onCatalogBuilt);
   const onFocusPointRef = useRef(onFocusPoint);
@@ -722,6 +731,13 @@ function ExternalGlbModel({
 
         // Split merged Blender blocks into individual buildings BEFORE normalization scaling
         const splitMetas = splitMergedGlbBuildings(root);
+        const plazaNunoaObj = root.getObjectByName("plaza_nunoa");
+        let plazaNunoaCenter: THREE.Vector3 | null = null;
+        if (plazaNunoaObj) {
+          const pBox = new THREE.Box3().setFromObject(plazaNunoaObj);
+          plazaNunoaCenter = new THREE.Vector3();
+          pBox.getCenter(plazaNunoaCenter);
+        }
         const metaLookup = new Map<string, BuildingMetadata>();
         for (const m of splitMetas) {
           metaLookup.set(m.buildingId, m);
@@ -782,11 +798,15 @@ function ExternalGlbModel({
               buildingsBox.union(meshBox);
               hasBuildingBox = true;
             } else if (mesh.visible) {
-              // Soften non-interactive GLB roads, paths, and ground to match the warm architectural palette
+              // Soften non-interactive GLB roads, paths, vegetation, and ground to match the warm architectural palette
               mesh.castShadow = false;
               mesh.receiveShadow = true;
               const lowerTarget = `${bId} ${mesh.name}`.toLowerCase();
+              const rawMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+              const matNames = rawMats.map((m) => (m?.name || "").toLowerCase());
+              const isVegetation = matNames.some((mn) => mn === "vegetation");
               const isRoad =
+                matNames.some((mn) => mn.startsWith("roads_")) ||
                 lowerTarget.includes("road") ||
                 lowerTarget.includes("calle") ||
                 lowerTarget.includes("irarrázaval") ||
@@ -796,14 +816,32 @@ function ExternalGlbModel({
                 lowerTarget.includes("washington") ||
                 lowerTarget.includes("salas") ||
                 lowerTarget.includes("trucco");
-              const isPath = lowerTarget.includes("path") || lowerTarget.includes("pista");
-              const roadColor = isRoad ? "#d6d3cb" : isPath ? "#e4e0d8" : "#ece9e1";
+              const isPath =
+                matNames.some((mn) => mn.startsWith("paths_")) ||
+                lowerTarget.includes("path") ||
+                lowerTarget.includes("pista");
+
+              if (isVegetation) {
+                mesh.position.y += 0.06;
+              } else if (isPath) {
+                mesh.position.y += 0.04;
+              } else if (isRoad) {
+                mesh.position.y += 0.02;
+              }
+
+              const groundColor = isVegetation
+                ? "#86b68f"
+                : isRoad
+                  ? "#d6d3cb"
+                  : isPath
+                    ? "#e4e0d8"
+                    : "#ece9e1";
 
               const styleGround = (mat: THREE.Material): THREE.Material => {
                 const cloned = mat.clone();
                 if (cloned instanceof THREE.MeshStandardMaterial) {
-                  cloned.color.set(roadColor);
-                  cloned.roughness = 0.92;
+                  cloned.color.set(groundColor);
+                  cloned.roughness = isVegetation ? 0.88 : 0.92;
                   cloned.metalness = 0.02;
                 }
                 return cloned;
@@ -827,10 +865,17 @@ function ExternalGlbModel({
         root.scale.setScalar(computedScale);
         root.position.set(
           -center.x * computedScale,
-          -fallbackBox.min.y * computedScale,
+          -refBox.min.y * computedScale,
           -center.z * computedScale
         );
         root.updateMatrixWorld(true);
+        glbTransformRef.current = {
+          scale: computedScale,
+          posX: root.position.x,
+          posZ: root.position.z,
+          isNunoa: Boolean(plazaNunoaObj),
+          plazaNunoaCenter,
+        };
 
         // Record normalized scene-space bounds for BOTH individual buildings AND block IDs
         const boundsMap = new Map<string, ZoneBounds>();
@@ -892,6 +937,34 @@ function ExternalGlbModel({
           };
         });
 
+        const byZone = new Map<string, SelectedBuildingInfo[]>();
+        for (const item of enrichedCatalog) {
+          const zid = item.parentZoneId;
+          if (!zid) continue;
+          const arr = byZone.get(zid);
+          if (arr) {
+            arr.push(item);
+          } else {
+            byZone.set(zid, [item]);
+          }
+        }
+        for (const [zid, items] of byZone.entries()) {
+          const catalogZone = zones.find((z) => normalizeGlbName(z.id) === normalizeGlbName(zid));
+          const maxH = items.reduce((acc, b) => Math.max(acc, b.realHeightM), 0);
+          const maxP = isParkId(zid)
+            ? 0
+            : items.reduce((acc, b) => Math.max(acc, b.estimatedFloors), 0);
+          const sumFootprint = items.reduce((acc, b) => acc + b.footprintM2, 0);
+          metaLookup.set(zid, {
+            buildingId: zid,
+            displayName: catalogZone?.name || metaLookup.get(zid)?.displayName || zid,
+            parentZoneId: zid,
+            realHeightM: Number(maxH.toFixed(1)),
+            estimatedFloors: maxP,
+            footprintM2: sumFootprint,
+          });
+        }
+
         setScaleFactor(computedScale);
         setObjectBounds(boundsMap);
         setMetaByTargetId(metaLookup);
@@ -938,7 +1011,7 @@ function ExternalGlbModel({
         const blockId = getTargetIdForMesh(mesh, scene, "block");
         const activeId = selectionMode === "block" ? blockId : buildingId;
 
-        const meta = getMeshBuildingMeta(mesh);
+        const meta = metaByTargetId.get(buildingId) || getMeshBuildingMeta(mesh);
         const zoneLookupId = meta?.parentZoneId || blockId;
         const catalogZone = zoneById.get(normalizeGlbName(zoneLookupId));
 
@@ -962,12 +1035,9 @@ function ExternalGlbModel({
         const isSimulatedHere = Boolean(
           !selectedBuilding?.isVacantLot &&
             simulationPreview?.active &&
-            catalogZone &&
-            simulationPreview.zoneId === catalogZone.id &&
-            (selectionMode === "block" ||
-              !selectedMeshName ||
-              normalizeGlbName(selectedMeshName) === activeNorm ||
-              selectedMeshIsCatalog)
+            (selectionMode === "building" && selectedMeshName && !selectedMeshIsCatalog
+              ? normalizeGlbName(selectedMeshName) === activeNorm
+              : Boolean(catalogZone && simulationPreview.zoneId === catalogZone.id))
         );
 
         const layerColor = catalogZone
@@ -1129,19 +1199,30 @@ function ExternalGlbModel({
             zones,
             selectedZoneId
           );
+          const blockMeta =
+            selectionMode === "block" ? metaByTargetId.get(targetZoneId) : undefined;
+          const catalogZoneName = zoneById.get(normalizeGlbName(targetZoneId))?.name;
           const info: SelectedBuildingInfo | null = picked.meta
-            ? {
-                buildingId: picked.targetId,
-                displayName:
-                  selectionMode === "block" && picked.meta.parentZoneId
-                    ? metaByTargetId.get(picked.meta.parentZoneId)?.displayName ||
-                      picked.meta.displayName
-                    : picked.meta.displayName,
-                parentZoneId: targetZoneId,
-                realHeightM: picked.meta.realHeightM,
-                estimatedFloors: picked.meta.estimatedFloors,
-                footprintM2: picked.meta.footprintM2,
-              }
+            ? selectionMode === "block"
+              ? {
+                  buildingId: picked.targetId,
+                  displayName:
+                    catalogZoneName ||
+                    blockMeta?.displayName ||
+                    picked.meta.displayName,
+                  parentZoneId: targetZoneId,
+                  realHeightM: blockMeta?.realHeightM ?? picked.meta.realHeightM,
+                  estimatedFloors: blockMeta?.estimatedFloors ?? picked.meta.estimatedFloors,
+                  footprintM2: blockMeta?.footprintM2 ?? picked.meta.footprintM2,
+                }
+              : {
+                  buildingId: picked.targetId,
+                  displayName: picked.meta.displayName,
+                  parentZoneId: targetZoneId,
+                  realHeightM: picked.meta.realHeightM,
+                  estimatedFloors: picked.meta.estimatedFloors,
+                  footprintM2: picked.meta.footprintM2,
+                }
             : null;
           onSelectMesh(targetZoneId, picked.targetId, info);
         }}
@@ -1187,12 +1268,29 @@ function ExternalGlbModel({
           onClick={(e: ThreeEvent<MouseEvent>) => {
             if (e.delta > 12) return;
             e.stopPropagation();
-            const nearest = findNearestZoneByPoint(
-              e.point.x,
-              e.point.z,
-              zones,
-              selectedZoneId
-            );
+            const tf = glbTransformRef.current;
+            let nearest: ZoneCatalogEntry | undefined;
+            if (tf) {
+              const worldPoint = new THREE.Vector3(
+                (e.point.x - tf.posX) / tf.scale,
+                0,
+                (e.point.z - tf.posZ) / tf.scale
+              );
+              const inferredId = tf.isNunoa
+                ? inferNunoaSectorForPoint(worldPoint, tf.plazaNunoaCenter).zoneId
+                : inferElGolfSectorForPoint(worldPoint);
+              if (!isParkId(inferredId)) {
+                nearest = zoneById.get(normalizeGlbName(inferredId));
+              }
+            }
+            if (!nearest) {
+              nearest = findNearestZoneByPoint(
+                e.point.x,
+                e.point.z,
+                zones,
+                selectedZoneId
+              );
+            }
             const info: SelectedBuildingInfo = {
               buildingId: "terreno_nuevo",
               displayName: `Terreno disponible · ${nearest.name}`,
@@ -1427,7 +1525,6 @@ export function CityScene(props: CitySceneProps) {
       <div className="pointer-events-none absolute bottom-4 left-4 flex flex-col gap-2">
         <div className="pointer-events-auto rounded-lg border border-stone-200/75 bg-white/85 px-3 py-1.5 shadow-[0_1px_3px_rgba(28,25,23,0.05)] backdrop-blur-md">
           <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-stone-900">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#C2593F]" />
             <span>{selectedBuilding?.displayName || selectedZone?.name || "Sector El Golf"}</span>
             {selectedBuilding?.isVacantLot ? (
               <span className="font-mono text-[10px] tabular-nums text-emerald-700">

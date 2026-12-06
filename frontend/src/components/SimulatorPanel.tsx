@@ -197,12 +197,12 @@ export function SimulatorPanel({
               <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[#C2593F]" />
               <span className="truncate">
                 Cabida ·{" "}
-                {selectedBuilding && selectedBuilding.buildingId !== "plaza_peru"
+                {selectedBuilding && !isParkId(selectedBuilding.buildingId)
                   ? selectedBuilding.displayName
                   : selectedZone.name}
               </span>
             </div>
-            {selectedBuilding && selectedBuilding.buildingId !== "plaza_peru" && (
+            {selectedBuilding && !isParkId(selectedBuilding.buildingId) && (
               <p className="mt-0.5 truncate pl-5 text-[10px] text-stone-400">
                 Normativa: {selectedZone.name}
               </p>
@@ -376,7 +376,7 @@ export function SimulatorPanel({
               <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 font-semibold text-[#9F412A]">
                   <Wand2 className="h-3.5 w-3.5 text-[#C2593F]" />
-                  Cabida Óptima ({optimization.mode === "llm" ? "Mistral AI" : "PRC"})
+                  Cabida Óptima
                 </span>
                 <span className="font-mono text-[10px] tabular-nums text-emerald-700">
                   {optimization.recommendedFloors}P · {optimization.recommendedCoveragePct}% ocup.

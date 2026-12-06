@@ -133,7 +133,7 @@ export function openPreCipReport(params: {
     }${zone.gastronomySetbackException ? " · Excepción antejardín gastronomía 1er piso" : ""}</td></tr>
   </table>
 
-  <h2>Antecedentes SII en Vivo (Croma API)</h2>
+  <h2>Antecedentes Catastrales SII</h2>
   <table>
     <tr><td>Rol consultado</td><td>${escapeHtml(sii?.rol || `${communeLabel} · Manzana ${zone.sampleSiiRol.block} - Predio ${zone.sampleSiiRol.lot}`)}</td></tr>
     <tr><td>Dirección oficial SII</td><td>${escapeHtml(sii?.address || "Consulta en vivo disponible en Explorar")}</td></tr>

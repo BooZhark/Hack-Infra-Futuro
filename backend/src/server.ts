@@ -16,7 +16,11 @@ import {
   optimizeSimulatedProject,
 } from "./services/llm.js";
 import { addFeedback, listFeedback } from "./services/feedbackStore.js";
-import { getFirecrawlUsageStats, searchFirecrawl } from "./services/firecrawl.js";
+import {
+  getFirecrawlUsageStats,
+  searchBuildingContext,
+  searchFirecrawl,
+} from "./services/firecrawl.js";
 import { synthesizeSpeech } from "./services/elevenlabs.js";
 
 const app = express();
@@ -206,6 +210,21 @@ app.post("/api/firecrawl/search", async (req, res) => {
     return;
   }
   const result = await searchFirecrawl(query);
+  res.json(result);
+});
+
+app.post("/api/firecrawl/building", async (req, res) => {
+  const body = req.body as {
+    buildingName?: string;
+    buildingId?: string;
+    zoneName?: string;
+    streets?: string;
+    commune?: string;
+    prcZone?: string;
+    floors?: number;
+    footprintM2?: number;
+  };
+  const result = await searchBuildingContext(body || {});
   res.json(result);
 });
 

@@ -165,10 +165,13 @@ function inferHighlightsFromQuestion(question: string, selectedZoneId?: string):
   }
   if (q.includes("residencial") || q.includes("vivienda") || q.includes("baja")) {
     matched.add("manzana_don_carlos_sur");
-    matched.add("manzana_reyes_lavalle");
+    matched.add("manzana_roger_de_flor_poniente");
   }
-  if (q.includes("carmencita") || q.includes("bosque")) {
+  if (q.includes("carmencita") || q.includes("bosque") || q.includes("roger de flor")) {
     matched.add("manzana_carmencita_poniente");
+    matched.add("manzana_roger_de_flor_poniente");
+  }
+  if (q.includes("reyes lavalle")) {
     matched.add("manzana_reyes_lavalle");
   }
 
@@ -298,7 +301,7 @@ export async function answerTerritorialQuestion(
               {
                 role: "system",
                 content:
-                  "Eres URBE 3D (El Golf, Las Condes). Responde en español claro en JSON válido: {answer (string, máx 110 palabras), highlightIds (string[] de meshes/zones), suggestedLayer ('prc'|'landuse'|'appraisal'|'participation'), keyTakeaways (string[], máx 3)}.",
+                  `Eres URBE 3D (${zone?.quadrant === "nunoa" ? "Plaza Ñuñoa, Ñuñoa" : "El Golf, Las Condes"}). Responde en español claro en JSON válido: {answer (string, máx 110 palabras), highlightIds (string[] de meshes/zones), suggestedLayer ('prc'|'landuse'|'appraisal'|'participation'), keyTakeaways (string[], máx 3)}.`,
               },
               {
                 role: "user",
@@ -350,32 +353,53 @@ export async function answerTerritorialQuestion(
     }
   }
 
-  // Deterministic synthesizer grounded in Las Condes PRC catalog + live Croma results
+  // Deterministic synthesizer grounded in PRC catalog + live Croma results
   const highlightedZones = fallbackSelection.highlightIds
-    .map((id) => EL_GOLF_ZONES.find((z) => z.id === id))
+    .map((id) => ALL_ZONES.find((z) => z.id === id))
     .filter((z): z is ZoneCatalogEntry => Boolean(z));
 
   const primaryZone = zone || highlightedZones[0] || EL_GOLF_ZONES[1];
+  const isNunoa = primaryZone.quadrant === "nunoa";
   const qLower = input.question.toLowerCase();
 
   let answer = "";
   const takeaways: string[] = [];
 
   if (qLower.includes("antejard") || qLower.includes("gastron") || qLower.includes("restaur")) {
-    answer =
-      "En el eje Av. Isidora Goyenechea (Manzanas Isidora Norte y Oriente), el PRC de Las Condes contempla una excepción especial: locales de gastronomía y cafeterías pueden ocupar el antejardín en 1er piso como placa continua. Además, las placas comerciales activas obtienen +1 piso (+4 m) de incentivo sobre el máximo base, exigiendo pasos peatonales de al menos 3 metros.";
-    takeaways.push("Excepción de antejardín en 1er piso para gastronomía sobre Isidora Goyenechea.");
-    takeaways.push("Incentivo de +1 piso (+4 m) al habilitar equipamiento comercial continuo.");
+    if (isNunoa) {
+      answer =
+        "En el entorno de Plaza Ñuñoa (zona Z-2, máx. 9 pisos), el PRC de Ñuñoa admite comercio y gastronomía en primer piso con placa comercial activa (+1 piso de incentivo y 3 m de apertura peatonal), manteniendo rasante de 60° para resguardar el asoleamiento de la plaza.";
+      takeaways.push("Zona Z-2 en torno a Plaza Ñuñoa con placa comercial y gastronomía.");
+      takeaways.push("Rasante estricta de 60° para proteger el asoleamiento de Plaza Ñuñoa.");
+    } else {
+      answer =
+        "En el eje Av. Isidora Goyenechea (Manzanas Isidora Norte y Oriente), el PRC de Las Condes contempla una excepción especial: locales de gastronomía y cafeterías pueden ocupar el antejardín en 1er piso como placa continua. Además, las placas comerciales activas obtienen +1 piso (+4 m) de incentivo sobre el máximo base, exigiendo pasos peatonales de al menos 3 metros.";
+      takeaways.push("Excepción de antejardín en 1er piso para gastronomía sobre Isidora Goyenechea.");
+      takeaways.push("Incentivo de +1 piso (+4 m) al habilitar equipamiento comercial continuo.");
+    }
   } else if (qLower.includes("verde") || qLower.includes("plaza") || qLower.includes("sombra")) {
-    answer = `Plaza Perú (93 m × 102 m) es el único pulmón verde del cuadrante y está protegida como Área Verde Comunal (AV-Parque). Al evaluar nueva altura en ${primaryZone.name} (máx. ${primaryZone.maxFloors} pisos / ${primaryZone.maxHeightM} m, rasante ${primaryZone.rasanteDeg}°), el mayor riesgo es proyectar sombra hacia las veredas norte de Don Carlos y la plaza.`;
-    takeaways.push("Plaza Perú tiene ocupación máxima de 5% y prohibición de torres privadas.");
-    takeaways.push("Don Carlos Sur baja a 12 pisos (EAm) como zona de transición residencial.");
+    if (isNunoa) {
+      answer = `Plaza Ñuñoa es el centro cívico y pulmón verde del cuadrante, protegida como Área Verde Comunal (AV-Parque). Al evaluar nueva altura en ${primaryZone.name} (máx. ${primaryZone.maxFloors} pisos / ${primaryZone.maxHeightM} m, rasante ${primaryZone.rasanteDeg}°), el foco normativo es evitar conos de sombra sobre la plaza y las calles residenciales.`;
+      takeaways.push("Plaza Ñuñoa tiene ocupación máxima de 5% y prohibición de edificación privada.");
+      takeaways.push("Barrio Dublé Almeyda baja a 3 pisos (Z-4) como zona residencial protegida.");
+    } else {
+      answer = `Plaza Perú (93 m × 102 m) es el único pulmón verde del cuadrante y está protegida como Área Verde Comunal (AV-Parque). Al evaluar nueva altura en ${primaryZone.name} (máx. ${primaryZone.maxFloors} pisos / ${primaryZone.maxHeightM} m, rasante ${primaryZone.rasanteDeg}°), el mayor riesgo es proyectar sombra hacia las veredas norte de Don Carlos y la plaza.`;
+      takeaways.push("Plaza Perú tiene ocupación máxima de 5% y prohibición de torres privadas.");
+      takeaways.push("Don Carlos Sur baja a 12 pisos (EAm) como zona de transición residencial.");
+    }
   } else if (qLower.includes("avaluo") || qLower.includes("avalúo") || qLower.includes("sii") || qLower.includes("valor")) {
-    answer = `Dentro del cuadrante El Golf, los valores de suelo más altos se concentran en el Eje Apoquindo (~145 UF/m²) y Grupo Security (~138 UF/m²), seguidos por Isidora Goyenechea (~118–124 UF/m²), mientras Don Carlos Sur baja a ~96 UF/m². Puedes consultar el avalúo fiscal exacto de cualquier rol en la pestaña Explorar usando Mapas SII de Croma.`;
-    takeaways.push("Mayor plusvalía: Eje Apoquindo y frente Metro El Golf (138–145 UF/m² est.).");
-    takeaways.push("Transición residencial en Don Carlos Sur con menor carga constructiva.");
+    if (isNunoa) {
+      answer = `Dentro del cuadrante Plaza Ñuñoa, los valores estimados más altos se concentran en el Eje Av. Irarrázaval (~92 UF/m²) y Entorno Plaza Ñuñoa (~86 UF/m²), bajando hacia Brown Sur (~78 UF/m²) y Dublé Almeyda (~68 UF/m²). Puedes consultar el avalúo fiscal exacto en la pestaña Explorar usando Mapas SII de Croma.`;
+      takeaways.push("Mayor valor de suelo sobre Eje Av. Irarrázaval (~92 UF/m² est.).");
+      takeaways.push("Menor carga constructiva y valores en Dublé Almeyda (Z-4).");
+    } else {
+      answer = `Dentro del cuadrante El Golf, los valores de suelo más altos se concentran en el Eje Apoquindo (~145 UF/m²) y Grupo Security (~138 UF/m²), seguidos por Isidora Goyenechea (~118–124 UF/m²), mientras Don Carlos Sur baja a ~96 UF/m². Puedes consultar el avalúo fiscal exacto de cualquier rol en la pestaña Explorar usando Mapas SII de Croma.`;
+      takeaways.push("Mayor plusvalía: Eje Apoquindo y frente Metro El Golf (138–145 UF/m² est.).");
+      takeaways.push("Transición residencial en Don Carlos Sur con menor carga constructiva.");
+    }
   } else {
-    answer = `En ${primaryZone.name} (${primaryZone.prcZone}), el Plan Regulador de Las Condes permite hasta ${primaryZone.maxFloors} pisos (${primaryZone.maxHeightM} m) y constructibilidad ${primaryZone.floorAreaRatio}, con usos permitidos: ${primaryZone.allowedUses.join(
+    const prcLabel = isNunoa ? "PRC de Ñuñoa" : "Plan Regulador de Las Condes";
+    answer = `En ${primaryZone.name} (${primaryZone.prcZone}), el ${prcLabel} permite hasta ${primaryZone.maxFloors} pisos (${primaryZone.maxHeightM} m) y constructibilidad ${primaryZone.floorAreaRatio}, con usos permitidos: ${primaryZone.allowedUses.join(
       ", "
     )}. ${primaryZone.summary}`;
     takeaways.push(`Zona ${primaryZone.prcZone}: máx. ${primaryZone.maxFloors} pisos / ${primaryZone.maxHeightM} m.`);
@@ -512,7 +536,7 @@ export async function optimizeSimulatedProject(
               {
                 role: "system",
                 content:
-                  "Eres arquitecto revisor DOM en Las Condes. Explica en 2 frases claras (máx 55 palabras, español) por qué este ajuste resuelve el rechazo del PRC.",
+                  `Eres arquitecto revisor DOM en ${targetZone.quadrant === "nunoa" ? "Ñuñoa" : "Las Condes"}. Explica en 2 frases claras (máx 55 palabras, español) por qué este ajuste resuelve el rechazo del PRC.`,
               },
               {
                 role: "user",

@@ -81,7 +81,9 @@ export function simulateProject(input: SimulationInput): SimulationOutput {
         shadowRisk: "Alto",
         requiresImiv: true,
         mitigations: [
-          "Trasladar el proyecto a una manzana edificable colindante (Isidora Norte, Don Carlos o Carmencita).",
+          zone.quadrant === "nunoa"
+            ? "Trasladar el proyecto a una zona edificable colindante (Eje Irarrázaval, Entorno Plaza Ñuñoa o Brown Sur)."
+            : "Trasladar el proyecto a una manzana edificable colindante (Isidora Norte, Don Carlos o Carmencita).",
         ],
       },
     };
@@ -178,7 +180,11 @@ export function simulateProject(input: SimulationInput): SimulationOutput {
     mitigations.push("Requiere Informe de Mitigación de Impacto Vial (IMIV) por volumen de viajes diarios.");
   }
   if (shadowRisk === "Alto") {
-    mitigations.push("Simular cono de sombra sobre Plaza Perú y calles interiores (Don Carlos / Carmencita).");
+    mitigations.push(
+      zone.quadrant === "nunoa"
+        ? "Simular cono de sombra sobre Plaza Ñuñoa y calles interiores (Humberto Trucco / Dublé Almeyda)."
+        : "Simular cono de sombra sobre Plaza Perú y calles interiores (Don Carlos / Carmencita)."
+    );
   }
   if (zone.pedestrianOpeningM > 0) {
     mitigations.push(`Asegurar paso peatonal público ≥ ${zone.pedestrianOpeningM} m y estacionamientos de bicicletas.`);

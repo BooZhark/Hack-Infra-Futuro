@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Building2,
+  ChevronDown,
   Database,
   ExternalLink,
   FileDown,
@@ -8,7 +9,6 @@ import {
   Loader2,
   MapPin,
   Ruler,
-  Search,
 } from "lucide-react";
 import { FeedbackEntry, SelectedBuildingInfo, ZoneCatalogEntry } from "../types";
 import { isParkId } from "../utils/glbProcessor";
@@ -25,6 +25,15 @@ interface FirecrawlResponse {
   ok: boolean;
   configured: boolean;
   cached?: boolean;
+  mode?: "market" | "risk";
+  scope?: "building" | "sector";
+  targetLabel?: string;
+  queryUsed?: string;
+  summary?: string;
+  estimatedUfM2?: string;
+  typicalTypology?: string;
+  riskLevel?: string;
+  highlights?: string[];
   items?: FirecrawlItem[];
   error?: string;
 }
@@ -151,38 +160,45 @@ export function ExplorePanel({
   const [lot, setLot] = useState(String(selectedZone.sampleSiiRol.lot));
   const [siiLoading, setSiiLoading] = useState(false);
   const [siiResult, setSiiResult] = useState<SiiPropertyResponse | null>(null);
+  const [exportingReport, setExportingReport] = useState(false);
 
   const [legalLoading, setLegalLoading] = useState(false);
   const [legalResult, setLegalResult] = useState<CromaSearchResponse | null>(null);
   const legalCacheRef = useRef<Map<string, CromaSearchResponse>>(new Map());
 
   const communeName = selectedZone.quadrant === "nunoa" ? "Ñuñoa" : "Las Condes";
-  const [webQuery, setWebQuery] = useState(
-    `Ordenanza Plan Regulador Comunal ${communeName} ${selectedZone.prcZone.split(" ")[0]}`
-  );
-  const [webLoading, setWebLoading] = useState(false);
+  const [webLoadingMode, setWebLoadingMode] = useState<"market" | "risk" | null>(null);
   const [webResult, setWebResult] = useState<FirecrawlResponse | null>(null);
 
   useEffect(() => {
     setComuna(selectedZone.sampleSiiRol.comuna);
     setBlock(String(selectedZone.sampleSiiRol.block));
     setLot(String(selectedZone.sampleSiiRol.lot));
-    const cName = selectedZone.quadrant === "nunoa" ? "Ñuñoa" : "Las Condes";
-    setWebQuery(
-      `Ordenanza Plan Regulador Comunal ${cName} ${selectedZone.prcZone.split(" ")[0]}`
-    );
+    setSiiResult(null);
   }, [selectedZone]);
 
-  async function runFirecrawlSearch(customQuery?: string) {
-    const q = (customQuery ?? webQuery).trim();
-    if (!q || webLoading) return;
-    if (customQuery) setWebQuery(customQuery);
-    setWebLoading(true);
+  useEffect(() => {
+    setWebResult(null);
+  }, [selectedBuilding?.buildingId, selectedZone.id]);
+
+  async function runBuildingWebContext(mode: "market" | "risk") {
+    if (webLoadingMode) return;
+    setWebLoadingMode(mode);
     try {
-      const res = await fetch("/api/firecrawl/search", {
+      const res = await fetch("/api/firecrawl/building", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: q }),
+        body: JSON.stringify({
+          mode,
+          buildingName: selectedBuilding?.displayName,
+          buildingId: selectedBuilding?.buildingId,
+          zoneName: selectedZone.name,
+          streets: selectedZone.streets,
+          commune: communeName,
+          prcZone: selectedZone.prcZone,
+          floors: selectedBuilding?.estimatedFloors,
+          footprintM2: selectedBuilding?.footprintM2,
+        }),
       });
       const data = (await res.json()) as FirecrawlResponse;
       setWebResult(data);
@@ -193,7 +209,7 @@ export function ExplorePanel({
         error: err instanceof Error ? err.message : "Error consultando Firecrawl",
       });
     } finally {
-      setWebLoading(false);
+      setWebLoadingMode(null);
     }
   }
 
@@ -262,6 +278,41 @@ export function ExplorePanel({
   const payload = siiResult?.data?.data ?? siiResult?.data;
   const prop = payload?.property;
   const siiNotFound = siiResult?.ok && payload?.found === false;
+
+  async function handleExportPreCip() {
+    if (exportingReport) return;
+    let resolvedProp: SiiPropertyData | null = prop || null;
+
+    if (!resolvedProp && cromaConfigured) {
+      setExportingReport(true);
+      try {
+        const res = await fetch("/api/croma/property", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            comuna,
+            block: Number(block),
+            lot: Number(lot),
+          }),
+        });
+        const data = (await res.json()) as SiiPropertyResponse;
+        setSiiResult(data);
+        const fetchedPayload = data?.data?.data ?? data?.data;
+        resolvedProp = fetchedPayload?.property || null;
+      } catch {
+        // Proceed with report export even if SII lookup fails
+      } finally {
+        setExportingReport(false);
+      }
+    }
+
+    openPreCipReport({
+      zone: selectedZone,
+      building: selectedBuilding,
+      sii: resolvedProp,
+      feedbackItems,
+    });
+  }
   const leyHits = extractHits(legalResult?.results?.leychile?.data);
   const cgrHits = extractHits(legalResult?.results?.contraloria?.data);
   const combinedHits: Array<Record<string, unknown> & { _src: string }> = [
@@ -493,42 +544,29 @@ export function ExplorePanel({
           </div>
           <button
             type="button"
-            onClick={() =>
-              openPreCipReport({
-                zone: selectedZone,
-                building: selectedBuilding,
-                sii: prop || null,
-                feedbackItems,
-              })
-            }
-            className="inline-flex items-center gap-1.5 rounded-md border border-stone-200/90 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-700 transition-[color,background-color,border-color,transform] duration-150 hover:border-stone-300 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C2593F]/35 active:scale-[0.98]"
+            onClick={handleExportPreCip}
+            disabled={exportingReport}
+            className="inline-flex items-center gap-1.5 rounded-md border border-stone-200/90 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-700 transition-[color,background-color,border-color,transform] duration-150 hover:border-stone-300 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C2593F]/35 active:scale-[0.98] disabled:opacity-60"
           >
-            <FileDown className="h-3.5 w-3.5 text-[#C2593F]" />
-            Exportar Pre-CIP
+            {exportingReport ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C2593F]" />
+            ) : (
+              <FileDown className="h-3.5 w-3.5 text-[#C2593F]" />
+            )}
+            {exportingReport ? "Consultando SII..." : "Exportar Pre-CIP"}
           </button>
         </div>
       </div>
 
-      {/* Live Croma Mapas SII Lookup */}
-      <div className="border-t border-stone-200/80 pt-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-stone-900">
-            <Database className="h-3.5 w-3.5 text-emerald-600" />
-            <span>Mapas SII · Croma</span>
+      {/* Live Croma Mapas SII Lookup (Collapsible) */}
+      <details className="group border-t border-stone-200/80 pt-3.5">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-stone-900 [&::-webkit-details-marker]:hidden">
+          <div className="flex items-center gap-1.5">
+            <Database className="h-3.5 w-3.5 text-stone-500" />
+            <span>Catastro SII</span>
           </div>
-          <span
-            className={`inline-flex items-center gap-1 font-mono text-[10px] ${
-              cromaConfigured ? "text-emerald-700" : "text-amber-700"
-            }`}
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                cromaConfigured ? "bg-emerald-500" : "bg-amber-500"
-              }`}
-            />
-            {cromaConfigured ? "Conectado" : "Sin API Key"}
-          </span>
-        </div>
+          <ChevronDown className="h-3.5 w-3.5 text-stone-400 transition-transform duration-150 group-open:rotate-180" />
+        </summary>
 
         <div className="mt-2.5 grid grid-cols-3 gap-2">
           <div>
@@ -652,17 +690,26 @@ export function ExplorePanel({
             )}
           </div>
         )}
-      </div>
+      </details>
 
-      {/* Automatic Legal & Jurisprudence Context (Croma) */}
+      {/* Automatic Legal & Jurisprudence Context (Croma, Collapsible) */}
       {(legalLoading || combinedHits.length > 0) && (
-        <div className="border-t border-stone-200/80 pt-4">
-          <div className="flex items-center justify-between">
-            <span className="font-mono text-[10px] font-medium uppercase tracking-wider text-stone-400">
+        <details className="group border-t border-stone-200/80 pt-3.5">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 [&::-webkit-details-marker]:hidden">
+            <span className="font-mono text-[10px] font-medium uppercase tracking-wider text-stone-500">
               Jurisprudencia y Normas · {selectedZone.prcZone.split(" ")[0]}
             </span>
-            {legalLoading && <Loader2 className="h-3 w-3 animate-spin text-stone-400" />}
-          </div>
+            <div className="flex items-center gap-1.5">
+              {legalLoading ? (
+                <Loader2 className="h-3 w-3 animate-spin text-stone-400" />
+              ) : (
+                <span className="font-mono text-[10px] tabular-nums text-stone-400">
+                  {combinedHits.length}
+                </span>
+              )}
+              <ChevronDown className="h-3.5 w-3.5 text-stone-400 transition-transform duration-150 group-open:rotate-180" />
+            </div>
+          </summary>
 
           {combinedHits.length > 0 && (
             <div className="mt-2.5 divide-y divide-stone-200/70">
@@ -718,107 +765,148 @@ export function ExplorePanel({
               })}
             </div>
           )}
-        </div>
+        </details>
       )}
 
-      {/* Municipal Ordinances & Live Web Radar (Firecrawl) */}
+      {/* Real Estate & Regulatory Risk Intelligence */}
       <div className="border-t border-stone-200/80 pt-4">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-stone-900">
-            <Globe className="h-3.5 w-3.5 text-[#C2593F]" />
-            <span>Ordenanzas &amp; Web Municipal</span>
-          </div>
-          <span
-            className={`font-mono text-[10px] font-medium ${
-              firecrawlConfigured ? "text-emerald-700" : "text-stone-400"
-            }`}
-          >
-            {firecrawlConfigured ? "Firecrawl activo" : "Sin API key"}
-          </span>
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-stone-900">
+          <Globe className="h-3.5 w-3.5 text-[#C2593F]" />
+          <span>Mercado y Riesgo</span>
         </div>
 
-        <div className="mt-2 flex flex-wrap gap-1.5">
+        <div className="mt-2.5 grid grid-cols-2 gap-2">
           <button
             type="button"
-            onClick={() =>
-              runFirecrawlSearch(`Ordenanza Plan Regulador Comunal ${communeName}`)
-            }
-            className="rounded-md border border-stone-200 bg-white px-2 py-1 font-mono text-[10px] text-stone-700 transition-colors hover:border-[#C2593F]/45 hover:text-stone-900"
+            onClick={() => runBuildingWebContext("market")}
+            disabled={webLoadingMode !== null}
+            className="flex items-center justify-center gap-1.5 rounded-lg border border-[#C2593F]/30 bg-[#FDF8F6] px-2.5 py-2 text-[11px] font-medium text-[#9F412A] transition-[background-color,border-color,transform] duration-150 hover:border-[#C2593F]/50 hover:bg-[#FAF0EC] active:scale-[0.98] disabled:opacity-50"
           >
-            Ordenanza PRC
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              runFirecrawlSearch(
-                `Permisos edificación DOM ${communeName} ${selectedZone.name.split(" ")[0]}`
-              )
-            }
-            className="rounded-md border border-stone-200 bg-white px-2 py-1 font-mono text-[10px] text-stone-700 transition-colors hover:border-[#C2593F]/45 hover:text-stone-900"
-          >
-            Obras y Permisos DOM
-          </button>
-        </div>
-
-        <div className="mt-2 flex gap-1.5">
-          <input
-            value={webQuery}
-            onChange={(e) => setWebQuery(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && runFirecrawlSearch()}
-            placeholder={`Buscar ordenanza en ${communeName}...`}
-            className="w-full rounded-md border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-900 outline-none focus:border-[#C2593F]"
-          />
-          <button
-            type="button"
-            onClick={() => runFirecrawlSearch()}
-            disabled={webLoading || !webQuery.trim()}
-            aria-label="Buscar ordenanzas municipales"
-            className="inline-flex shrink-0 items-center justify-center rounded-md bg-stone-900 px-2.5 py-1.5 text-xs text-white transition-colors hover:bg-stone-800 disabled:opacity-50"
-          >
-            {webLoading ? (
+            {webLoadingMode === "market" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
-              <Search className="h-3.5 w-3.5" />
+              <Building2 className="h-3.5 w-3.5 text-[#C2593F]" />
             )}
+            <span>Benchmark UF/m²</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => runBuildingWebContext("risk")}
+            disabled={webLoadingMode !== null}
+            className="flex items-center justify-center gap-1.5 rounded-lg border border-stone-200/90 bg-white px-2.5 py-2 text-[11px] font-medium text-stone-700 transition-[background-color,border-color,transform] duration-150 hover:border-stone-300 hover:bg-stone-50 active:scale-[0.98] disabled:opacity-50"
+          >
+            {webLoadingMode === "risk" ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Globe className="h-3.5 w-3.5 text-stone-500" />
+            )}
+            <span>Riesgo PRC / DOM</span>
           </button>
         </div>
 
         {webResult && (
-          <div className="mt-2.5 space-y-2">
+          <div className="mt-3 space-y-2.5">
             {!webResult.ok ? (
               <p className="rounded-md border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-800">
                 {webResult.error || "No se pudo consultar Firecrawl."}
               </p>
-            ) : (webResult.items || []).length === 0 ? (
-              <p className="text-[11px] text-stone-500">Sin resultados web para esa búsqueda.</p>
             ) : (
-              <div className="divide-y divide-stone-200/70">
-                {(webResult.items || []).map((item, idx) => (
-                  <div key={idx} className="py-2 text-[11px]">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-[10px] text-[#9F412A]">
-                        {item.domain || "Web"}
-                      </span>
-                      {item.url && (
-                        <a
-                          href={item.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-0.5 font-mono text-[10px] text-stone-500 transition-colors hover:text-[#C2593F]"
+              <>
+                <div className="rounded-lg border border-stone-200/80 bg-[#FAF8F5] p-3 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[10px] font-medium uppercase tracking-wider text-[#9F412A]">
+                      {webResult.mode === "risk" ? "Riesgo Regulatorio" : "Mercado Entorno"} ·{" "}
+                      {webResult.targetLabel}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {webResult.riskLevel && (
+                        <span
+                          className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase ${
+                            webResult.riskLevel.toLowerCase().includes("alto")
+                              ? "bg-red-100 text-red-700"
+                              : webResult.riskLevel.toLowerCase().includes("medio")
+                                ? "bg-amber-100 text-amber-800"
+                                : "bg-emerald-100 text-emerald-800"
+                          }`}
                         >
-                          Abrir <ExternalLink className="h-2.5 w-2.5" />
-                        </a>
+                          {webResult.riskLevel}
+                        </span>
+                      )}
+                      {webResult.cached && (
+                        <span className="font-mono text-[9px] text-stone-400">Caché</span>
                       )}
                     </div>
-                    <p className="mt-0.5 font-medium leading-snug text-stone-800">{item.title}</p>
-                    {item.description && (
-                      <p className="mt-0.5 line-clamp-2 leading-relaxed text-stone-500">
-                        {item.description}
-                      </p>
-                    )}
                   </div>
-                ))}
-              </div>
+
+                  {webResult.mode === "market" &&
+                    (webResult.estimatedUfM2 || webResult.typicalTypology) && (
+                      <div className="mt-2 grid grid-cols-2 gap-2 border-y border-stone-200/70 py-2">
+                        <div>
+                          <div className="text-[10px] text-stone-400">Precio ref.</div>
+                          <div className="font-mono text-xs font-semibold tabular-nums text-stone-900">
+                            {webResult.estimatedUfM2 || "—"}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-stone-400">Tipología</div>
+                          <div className="truncate font-mono text-xs font-semibold text-stone-900">
+                            {webResult.typicalTypology || "—"}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                  {webResult.summary && (
+                    <p className="mt-2 font-medium leading-relaxed text-stone-800">
+                      {webResult.summary}
+                    </p>
+                  )}
+
+                  {webResult.highlights && webResult.highlights.length > 0 && (
+                    <ul className="mt-2 space-y-1 border-t border-stone-200/70 pt-2 text-stone-600">
+                      {webResult.highlights.map((h, i) => (
+                        <li key={i} className="flex gap-1.5">
+                          <span className="font-mono text-[#C2593F]">—</span>
+                          <span>{h}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                {(webResult.items || []).length === 0 ? (
+                  <p className="text-[11px] text-stone-500">
+                    Sin fuentes web relevantes para este sector.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-stone-200/70">
+                    {(webResult.items || []).map((item, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center justify-between gap-2 py-2 text-[11px]"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-mono text-[10px] text-[#9F412A]">
+                            {item.domain || "Web"}
+                          </span>
+                          <p className="truncate font-medium text-stone-800">{item.title}</p>
+                        </div>
+                        {item.url && (
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex shrink-0 items-center gap-0.5 font-mono text-[10px] text-stone-500 transition-colors hover:text-[#C2593F]"
+                          >
+                            Abrir <ExternalLink className="h-2.5 w-2.5" />
+                          </a>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}

@@ -4,7 +4,6 @@ import {
   MessagesSquare,
   Pause,
   Play,
-  RotateCcw,
   Search,
   SlidersHorizontal,
   Sun,
@@ -30,11 +29,11 @@ import {
 } from "./types";
 import { isParkId } from "./utils/glbProcessor";
 
-const LAYERS: Array<{ id: LayerType; label: string; dotClass: string }> = [
-  { id: "prc", label: "Normativa PRC", dotClass: "bg-[#C2593F]" },
-  { id: "landuse", label: "Uso de Suelo", dotClass: "bg-blue-500" },
-  { id: "appraisal", label: "Avalúo SII", dotClass: "bg-amber-500" },
-  { id: "participation", label: "Participación", dotClass: "bg-[#D97757]" },
+const LAYERS: Array<{ id: LayerType; label: string }> = [
+  { id: "prc", label: "Normativa PRC" },
+  { id: "landuse", label: "Uso de Suelo" },
+  { id: "appraisal", label: "Avalúo SII" },
+  { id: "participation", label: "Participación" },
 ];
 
 export function App() {
@@ -147,7 +146,7 @@ export function App() {
       gastronomySetbackException: true,
       pedestrianOpeningM: 3,
       summary: "Cargando catálogo urbano de El Golf...",
-      sampleSiiRol: { comuna: "Las Condes", block: 1842, lot: 12 },
+      sampleSiiRol: { comuna: "Las Condes", block: 299, lot: 326 },
       position3D: [-0.2, -4.6],
       footprint3D: [7.6, 2.7],
       currentFloors: 14,
@@ -204,22 +203,6 @@ export function App() {
     return Math.round(Math.max(...buildingCatalog.map((b) => b.realHeightM)));
   }, [buildingCatalog]);
 
-  const activeIntegrationsCount = useMemo(() => {
-    return [integrations.croma, integrations.llm, integrations.firecrawl, integrations.elevenlabs].filter(
-      Boolean
-    ).length;
-  }, [integrations]);
-
-  const integrationsTooltip = useMemo(() => {
-    const status = (label: string, ok: boolean) => `${label}: ${ok ? "Conectado" : "Sin configurar"}`;
-    return [
-      status("Croma API", integrations.croma),
-      status("Mistral LLM", integrations.llm),
-      status("Firecrawl", integrations.firecrawl),
-      status("Voz (TTS)", integrations.elevenlabs),
-    ].join(" · ");
-  }, [integrations]);
-
   const formatSunHour = (hourVal: number) => {
     const h = Math.floor(hourVal);
     const m = Math.round((hourVal - h) * 60);
@@ -260,7 +243,7 @@ export function App() {
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#F6F5F1] text-stone-900">
       {/* Top Architectural Toolbar */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-stone-200/80 bg-white px-4 py-2">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-stone-200/80 bg-white px-3 py-1.5 lg:flex-nowrap">
         <div className="flex items-center gap-2.5">
           <div
             aria-hidden="true"
@@ -319,14 +302,13 @@ export function App() {
                 key={layer.id}
                 type="button"
                 onClick={() => setActiveLayer(layer.id)}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition-[color,background-color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C2593F]/35 active:scale-[0.98] ${
+                className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-[color,background-color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C2593F]/35 active:scale-[0.98] ${
                   active
                     ? "bg-white text-stone-900 shadow-[0_1px_2px_rgba(28,25,23,0.06)]"
                     : "text-stone-500 hover:text-stone-900"
                 }`}
               >
-                <span className={`h-1.5 w-1.5 rounded-full ${layer.dotClass}`} />
-                <span>{layer.label}</span>
+                {layer.label}
               </button>
             );
           })}
@@ -362,18 +344,6 @@ export function App() {
             ))}
           </div>
 
-          <div
-            title={integrationsTooltip}
-            className="hidden items-center gap-1.5 px-1.5 font-mono text-[10px] text-stone-500 xl:flex"
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                activeIntegrationsCount > 0 ? "bg-emerald-500" : "bg-stone-300"
-              }`}
-            />
-            <span className="tabular-nums">API {activeIntegrationsCount}/4</span>
-          </div>
-
           <input
             ref={fileInputRef}
             type="file"
@@ -387,22 +357,10 @@ export function App() {
             className="inline-flex items-center gap-1.5 rounded-md border border-stone-200/90 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-600 transition-[color,background-color,border-color,transform] duration-150 hover:border-stone-300 hover:bg-stone-50 hover:text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C2593F]/35 active:scale-[0.98]"
           >
             <Upload className="h-3 w-3 text-stone-400" />
-            <span className="max-w-[120px] truncate">
+            <span className="max-w-[96px] truncate">
               {glbLabel ? glbLabel : ".glb"}
             </span>
           </button>
-
-          {glbUrl && (
-            <button
-              type="button"
-              onClick={handleResetToProcedural}
-              title="Volver a maqueta El Golf base"
-              aria-label="Volver a maqueta El Golf base"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-stone-200/90 bg-white text-stone-500 transition-[color,background-color,border-color,transform] duration-150 hover:border-stone-300 hover:bg-stone-50 hover:text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C2593F]/35 active:scale-[0.97]"
-            >
-              <RotateCcw className="h-3 w-3" />
-            </button>
-          )}
         </div>
       </header>
 

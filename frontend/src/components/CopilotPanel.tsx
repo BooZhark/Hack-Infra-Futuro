@@ -135,24 +135,52 @@ export function CopilotPanel({
     }
   }
 
+  const communeName = selectedZone.quadrant === "nunoa" ? "Ñuñoa" : "Las Condes";
+
+  const chatInputForm = (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        askQuestion(question);
+      }}
+      className="flex shrink-0 items-center gap-2 rounded-xl border border-stone-200/90 bg-[#FAF8F5] p-1.5 transition-[border-color,background-color] duration-150 focus-within:border-[#C2593F] focus-within:bg-white"
+    >
+      <input
+        value={question}
+        onChange={(e) => setQuestion(e.target.value)}
+        placeholder={`Pregunta sobre ${selectedZone.name}...`}
+        className="w-full bg-transparent px-2 py-1 text-xs text-stone-900 placeholder-stone-400 outline-none"
+      />
+      <button
+        type="submit"
+        disabled={loading || !question.trim()}
+        aria-label="Enviar consulta"
+        className="inline-flex shrink-0 items-center justify-center rounded-lg bg-[#C2593F] px-3 py-1.5 text-xs font-medium text-white transition-[background-color,transform] duration-150 hover:bg-[#A84931] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C2593F]/45 active:scale-[0.97] disabled:opacity-45"
+      >
+        <Send className="h-3.5 w-3.5" />
+      </button>
+    </form>
+  );
+
   return (
-    <div className="flex h-full flex-col gap-3">
+    <div className="flex h-full flex-col gap-4">
       {messages.length === 0 ? (
-        <div className="flex-1 space-y-4 overflow-y-auto pr-0.5">
-          <div className="border-b border-stone-200/80 pb-3.5">
+        <div className="space-y-4 overflow-y-auto pr-0.5">
+          <div>
             <div className="flex items-center gap-2 text-xs font-semibold text-stone-900">
               <MessagesSquare className="h-3.5 w-3.5 text-[#C2593F]" />
-              <span>Consultor Normativo y Catastral</span>
+              <span>¿Qué quieres saber de {selectedZone.name}?</span>
             </div>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-stone-500">
-              Cruza el PRC de Las Condes, dictámenes de Contraloría y Ley Chile (Croma) e ilumina
-              las manzanas relevantes directo en la maqueta 3D.
+            <p className="mt-1 text-[11px] leading-relaxed text-stone-500">
+              Cruzo el PRC de {communeName}, dictámenes y Ley Chile e ilumino las manzanas clave en el mapa 3D.
             </p>
           </div>
 
+          {chatInputForm}
+
           <div>
-            <div className="mb-2 font-mono text-[10px] uppercase tracking-wider text-stone-400">
-              Consultas frecuentes · {selectedZone.name}
+            <div className="mb-1.5 font-mono text-[10px] uppercase tracking-wider text-stone-400">
+              Ideas para empezar
             </div>
             <div className="divide-y divide-stone-200/70 border-y border-stone-200/70">
               {QUICK_PROMPTS.map((item) => (
@@ -178,39 +206,43 @@ export function CopilotPanel({
         </div>
       ) : (
         <>
-          {/* Compact quick prompts strip during active conversation */}
-          <div className="flex shrink-0 gap-1.5 overflow-x-auto pb-1">
-            {QUICK_PROMPTS.map((item) => (
-              <button
-                key={item.tag}
-                type="button"
-                onClick={() => askQuestion(item.query)}
-                className="shrink-0 rounded-md border border-stone-200 bg-white px-2 py-1 font-mono text-[10px] text-stone-600 transition-colors duration-150 hover:border-[#C2593F]/45 hover:text-stone-900"
-              >
-                {item.tag}
-              </button>
-            ))}
+          {/* Compact quick prompts strip + reset during active conversation */}
+          <div className="flex shrink-0 items-center justify-between gap-2">
+            <div className="flex min-w-0 gap-1.5 overflow-x-auto pb-0.5">
+              {QUICK_PROMPTS.map((item) => (
+                <button
+                  key={item.tag}
+                  type="button"
+                  onClick={() => askQuestion(item.query)}
+                  className="shrink-0 rounded-md border border-stone-200 bg-white px-2 py-1 font-mono text-[10px] text-stone-600 transition-colors duration-150 hover:border-[#C2593F]/45 hover:text-stone-900"
+                >
+                  {item.tag}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setMessages([])}
+              className="shrink-0 font-mono text-[10px] text-stone-400 transition-colors hover:text-stone-700"
+            >
+              Limpiar
+            </button>
           </div>
 
-          {/* Technical log feed */}
-          <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
+          {/* Chat feed */}
+          <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
             {messages.map((msg) => (
               <div
                 key={msg.id}
-                className={`rounded-lg p-3 text-xs ${
+                className={`rounded-xl p-3 text-xs ${
                   msg.role === "user"
-                    ? "ml-6 bg-[#F6F5F1] text-stone-900"
+                    ? "ml-6 bg-[#FDF8F6] text-stone-900"
                     : "border border-stone-200/80 bg-white text-stone-800"
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 font-mono text-[10px] font-medium uppercase tracking-wider text-stone-500">
-                    {msg.role === "user" ? "Consulta" : "Informe URBE 3D"}
-                    {msg.cromaLiveUsed && (
-                      <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] text-emerald-700">
-                        Croma en vivo
-                      </span>
-                    )}
+                    {msg.role === "user" ? "Tú" : "Copiloto"}
                   </span>
 
                   {msg.role === "assistant" && (
@@ -241,7 +273,7 @@ export function CopilotPanel({
                 {msg.sources && msg.sources.length > 0 && (
                   <div className="mt-2.5 space-y-1.5 border-t border-stone-100 pt-2">
                     <div className="font-mono text-[10px] uppercase tracking-wider text-stone-500">
-                      Fuentes oficiales Croma
+                      Fuentes oficiales
                     </div>
                     {msg.sources.map((src, idx) => (
                       <div
@@ -279,32 +311,10 @@ export function CopilotPanel({
               </div>
             )}
           </div>
+
+          {chatInputForm}
         </>
       )}
-
-      {/* Input form */}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          askQuestion(question);
-        }}
-        className="flex shrink-0 gap-2 pt-1"
-      >
-        <input
-          value={question}
-          onChange={(e) => setQuestion(e.target.value)}
-          placeholder={`Consultar sobre ${selectedZone.name}...`}
-          className="w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-xs text-stone-900 placeholder-stone-400 shadow-sm outline-none transition-colors focus:border-[#C2593F]"
-        />
-        <button
-          type="submit"
-          disabled={loading || !question.trim()}
-          aria-label="Enviar consulta"
-          className="shrink-0 rounded-lg bg-[#C2593F] px-3 py-2 text-xs font-medium text-white shadow-sm transition-colors duration-150 hover:bg-[#A84931] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C2593F]/50 active:scale-[0.97] disabled:opacity-50"
-        >
-          <Send className="h-3.5 w-3.5" />
-        </button>
-      </form>
     </div>
   );
 }

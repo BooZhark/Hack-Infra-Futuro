@@ -48,6 +48,14 @@ export interface AskSimulationContext {
   groundFloorCommerce?: boolean;
   lotAreaM2?: number;
   status?: string;
+  effectiveMaxFloors?: number;
+  environmental?: {
+    seiaStatus?: string;
+    requiresPpdaCompensation?: boolean;
+    demolitionWasteTons?: number;
+    embodiedCarbonTons?: number;
+    permeableSoilPct?: number;
+  };
 }
 
 export interface AskSiiContext {
@@ -521,9 +529,9 @@ export async function answerTerritorialQuestion(
       croma: compactSources,
     };
 
-    const historyMessages = (input.history || []).slice(-4).map((turn) => ({
+    const historyMessages = (input.history || []).slice(-8).map((turn) => ({
       role: turn.role,
-      content: turn.text.slice(0, 260),
+      content: turn.text.slice(0, 420),
     }));
 
     const content = await callLlmChat({
@@ -535,7 +543,7 @@ export async function answerTerritorialQuestion(
         {
           role: "system",
           content:
-            `Eres Trazo, copiloto territorial 3D de ${communeName} (Santiago). Responde en JSON válido: {"answer":"string máx 120 palabras","highlightIds":["ids de meshes o zones"],"suggestedLayer":"prc|landuse|appraisal|participation","keyTakeaways":["máx 3 bullets"],"flyToId":"id opcional de mesh/zone si conviene enfocar la cámara","suggestedSunHour":number|null,"suggestedSimulation":{"zoneId":"id","floors":number,"coveragePct":number,"landUse":"oficinas|residencial|comercio|mixto","groundFloorCommerce":boolean}|null}. Redacta answer y keyTakeaways en español chileno natural y claro, apto para leerse en voz alta al usuario final: NUNCA menciones nombres de campos internos, valores booleanos (true/false), identificadores con guión bajo ni siglas en inglés como "FAR" (di siempre "constructibilidad"). Usa los IDs exactos solo dentro de highlightIds, flyToId y suggestedSimulation.zoneId. Incluye suggestedSunHour (entre 8 y 19) solo si preguntan por sombras u hora del día; incluye suggestedSimulation solo si piden simular/probar una cabida o proyecto.`,
+            `Eres Trazo, copiloto territorial 3D de ${communeName} (Santiago). Responde en JSON válido: {"answer":"string máx 120 palabras","highlightIds":["ids de meshes o zones"],"suggestedLayer":"prc|landuse|appraisal|participation","keyTakeaways":["máx 3 bullets"],"flyToId":"id opcional de mesh/zone si conviene enfocar la cámara","suggestedSunHour":number|null,"suggestedSimulation":{"zoneId":"id","floors":number,"coveragePct":number,"landUse":"oficinas|residencial|comercio|mixto","groundFloorCommerce":boolean}|null}. Redacta answer y keyTakeaways en español chileno natural y claro, apto para leerse en voz alta al usuario final: NUNCA menciones nombres de campos internos, valores booleanos (true/false), identificadores con guión bajo ni siglas en inglés como "FAR" (di siempre "constructibilidad"). Mantén continuidad con los turnos anteriores de la conversación si el usuario hace preguntas de seguimiento o referencia cifras previas, pero considera siempre el último JSON (selZone, selBuilding, sim, sii) como el estado vigente del mapa 3D. Usa los IDs exactos solo dentro de highlightIds, flyToId y suggestedSimulation.zoneId. Incluye suggestedSunHour (entre 8 y 19) solo si preguntan por sombras u hora del día; incluye suggestedSimulation solo si piden simular/probar una cabida o proyecto.`,
         },
         ...historyMessages,
         {

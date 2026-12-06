@@ -89,6 +89,21 @@ export function openPreCipReport(params: {
                  ? "Al límite normativo"
                  : "Incumple PRC"
            }</strong></td></tr>
+           ${
+             simulation.approval
+               ? `<tr><td>Viabilidad estimada DOM</td><td><strong>${simulation.approval.probabilityPct}% (${escapeHtml(simulation.approval.band)})</strong> · ${escapeHtml(simulation.approval.estimatedMonths)}</td></tr>`
+               : ""
+           }
+           ${
+             simulation.environmental
+               ? `<tr><td>Evaluación ambiental (SEIA / PPDA)</td><td><strong>${escapeHtml(simulation.environmental.seiaStatus)}</strong>${
+                   simulation.environmental.requiresPpdaCompensation
+                     ? " · Compensación emisiones PPDA RM"
+                     : ""
+                 }</td></tr>
+                  <tr><td>Huella ambiental estimada</td><td>Suelo permeable ${simulation.environmental.permeableSoilPct}% · RCD ${simulation.environmental.demolitionWasteTons.toLocaleString("es-CL")} t · CO₂e ${simulation.environmental.embodiedCarbonTons.toLocaleString("es-CL")} t</td></tr>`
+               : ""
+           }
          </table>`
       : "";
 

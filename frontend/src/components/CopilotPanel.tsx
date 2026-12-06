@@ -29,9 +29,18 @@ interface CopilotPanelProps {
   activeSiiProp: SiiPropertyData | null;
   availableMeshNames: string[];
   elevenlabsConfigured?: boolean;
-  onHighlightZones: (ids: string[], suggestedLayer?: LayerType) => void;
-  onFlyTo?: (targetId: string) => void;
-  onSetSunHour?: (hour: number) => void;
+  messages: CopilotMessage[];
+  loading: boolean;
+  onAppendMessage: (targetQuadrant: QuadrantId, msg: CopilotMessage) => void;
+  onClearMessages: (targetQuadrant: QuadrantId) => void;
+  onSetLoading: (targetQuadrant: QuadrantId, loading: boolean) => void;
+  onHighlightZones: (
+    ids: string[],
+    suggestedLayer?: LayerType,
+    targetQuadrant?: QuadrantId
+  ) => void;
+  onFlyTo?: (targetId: string, targetQuadrant?: QuadrantId) => void;
+  onSetSunHour?: (hour: number, targetQuadrant?: QuadrantId) => void;
   onApplySimulation?: (sim: CopilotSuggestedSimulation) => void;
 }
 
@@ -233,22 +242,37 @@ export function CopilotPanel({
   activeSiiProp,
   availableMeshNames,
   elevenlabsConfigured = false,
+  messages,
+  loading,
+  onAppendMessage,
+  onClearMessages,
+  onSetLoading,
   onHighlightZones,
   onFlyTo,
   onSetSunHour,
   onApplySimulation,
 }: CopilotPanelProps) {
   const [question, setQuestion] = useState("");
-  const [loading, setLoading] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<CopilotMessage[]>([]);
   const [promptPage, setPromptPage] = useState(0);
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const activeAudioUrlRef = useRef<string | null>(null);
+  const feedEndRef = useRef<HTMLDivElement | null>(null);
+  const didMountScrollRef = useRef(false);
 
   useEffect(() => {
     setPromptPage(0);
   }, [quadrantId, selectedZone.id, selectedBuilding?.buildingId]);
+
+  useEffect(() => {
+    if (messages.length > 0 || loading) {
+      feedEndRef.current?.scrollIntoView({
+        block: "end",
+        behavior: didMountScrollRef.current ? "smooth" : "auto",
+      });
+    }
+    didMountScrollRef.current = true;
+  }, [messages.length, loading]);
 
   const askedQueries = useMemo(() => {
     const set = new Set<string>();
@@ -296,19 +320,23 @@ export function CopilotPanel({
     const clean = textToAsk.trim();
     if (!clean || loading) return;
 
-    const historyPayload = messages.slice(-4).map((m) => ({
-      role: m.role,
-      text: m.text,
-    }));
+    const requestQuadrant = quadrantId;
+    const historyPayload = messages
+      .filter((m) => !m.id.startsWith("err-"))
+      .slice(-8)
+      .map((m) => ({
+        role: m.role,
+        text: m.text,
+      }));
 
     const userMsg: CopilotMessage = {
       id: `u-${Date.now()}`,
       role: "user",
       text: clean,
     };
-    setMessages((prev) => [...prev, userMsg]);
+    onAppendMessage(requestQuadrant, userMsg);
     setQuestion("");
-    setLoading(true);
+    onSetLoading(requestQuadrant, true);
 
     try {
       const res = await fetch("/api/ask", {
@@ -316,7 +344,7 @@ export function CopilotPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           question: clean,
-          quadrantId,
+          quadrantId: requestQuadrant,
           selectedZoneId: selectedZone.id,
           availableMeshNames,
           selectedBuilding:
@@ -344,17 +372,27 @@ export function CopilotPanel({
           history: historyPayload,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onAppendMessage(requestQuadrant, {
+          id: `err-${Date.now()}`,
+          role: "assistant",
+          text:
+            (typeof data.error === "string" && data.error) ||
+            "No pude procesar tu consulta. Intenta nuevamente.",
+        });
+        return;
+      }
 
       const appliedActions: string[] = [];
       if (typeof data.suggestedSunHour === "number" && onSetSunHour) {
-        onSetSunHour(data.suggestedSunHour);
+        onSetSunHour(data.suggestedSunHour, requestQuadrant);
         const h = Math.floor(data.suggestedSunHour);
         const m = Math.round((data.suggestedSunHour - h) * 60);
         appliedActions.push(`Sol ${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`);
       }
       if (typeof data.flyToId === "string" && data.flyToId && onFlyTo) {
-        onFlyTo(data.flyToId);
+        onFlyTo(data.flyToId, requestQuadrant);
         appliedActions.push("Enfoque 3D");
       }
 
@@ -370,22 +408,19 @@ export function CopilotPanel({
         suggestedSimulation: data.suggestedSimulation,
         ...(appliedActions.length > 0 ? { appliedActions } : {}),
       };
-      setMessages((prev) => [...prev, assistantMsg]);
+      onAppendMessage(requestQuadrant, assistantMsg);
 
       if (Array.isArray(data.highlightIds) && data.highlightIds.length > 0) {
-        onHighlightZones(data.highlightIds, data.suggestedLayer);
+        onHighlightZones(data.highlightIds, data.suggestedLayer, requestQuadrant);
       }
     } catch {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `err-${Date.now()}`,
-          role: "assistant",
-          text: "No pude conectarme con el backend en /api/ask. Verifica que el servidor esté corriendo.",
-        },
-      ]);
+      onAppendMessage(requestQuadrant, {
+        id: `err-${Date.now()}`,
+        role: "assistant",
+        text: "No pude conectarme con el backend en /api/ask. Verifica que el servidor esté corriendo.",
+      });
     } finally {
-      setLoading(false);
+      onSetLoading(requestQuadrant, false);
     }
   }
 
@@ -534,8 +569,12 @@ export function CopilotPanel({
             </div>
             <button
               type="button"
-              onClick={() => setMessages([])}
-              className="shrink-0 font-mono text-[10px] text-stone-400 transition-colors hover:text-stone-700"
+              disabled={loading}
+              onClick={() => {
+                stopSpeaking();
+                onClearMessages(quadrantId);
+              }}
+              className="shrink-0 font-mono text-[10px] text-stone-400 transition-colors hover:text-stone-700 disabled:opacity-40"
             >
               Limpiar
             </button>
@@ -641,9 +680,10 @@ export function CopilotPanel({
             {loading && (
               <div className="flex items-center gap-2 rounded-xl border border-stone-200 bg-white p-3 text-xs text-stone-600">
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C2593F]" />
-                Consultando normativa PRC y registros oficiales en Croma...
+                Consultando normativa PRC y registros oficiales...
               </div>
             )}
+            <div ref={feedEndRef} />
           </div>
 
           {chatInputForm}

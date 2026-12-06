@@ -107,6 +107,36 @@ export interface SimulationCheck {
   detail: string;
 }
 
+export interface EnvironmentalImpact {
+  seiaStatus: "No requiere SEIA" | "Evaluar Pertinencia SEIA" | "Requiere DIA (SEIA)";
+  seiaReason: string;
+  requiresPpdaCompensation: boolean;
+  permeableSoilPct: number;
+  imperviousAreaM2: number;
+  replacesExistingBuilding: boolean;
+  demolitionWasteTons: number;
+  embodiedCarbonTons: number;
+  dailyWaterM3: number;
+  heatIslandRisk: "Bajo" | "Moderado" | "Alto";
+  mitigations: string[];
+}
+
+export interface ApprovalFactor {
+  label: string;
+  impact: "positive" | "negative" | "neutral";
+  delta: number;
+  detail: string;
+}
+
+export interface ApprovalPrediction {
+  probabilityPct: number;
+  band: "Alta" | "Media" | "Baja";
+  verdict: string;
+  estimatedMonths: string;
+  factors: ApprovalFactor[];
+  methodologyNote: string;
+}
+
 export interface SimulationOutput {
   zoneId: string;
   zoneName: string;
@@ -125,6 +155,8 @@ export interface SimulationOutput {
     requiresImiv: boolean;
     mitigations: string[];
   };
+  environmental: EnvironmentalImpact;
+  approval?: ApprovalPrediction;
 }
 
 export interface SimulationPreviewState {
@@ -134,6 +166,19 @@ export interface SimulationPreviewState {
   coveragePct: number;
   status: "compliant" | "warning" | "violation";
   effectiveMaxFloors: number;
+  environmental?: {
+    seiaStatus: string;
+    requiresPpdaCompensation: boolean;
+    demolitionWasteTons: number;
+    embodiedCarbonTons: number;
+    permeableSoilPct: number;
+  };
+  approval?: {
+    probabilityPct: number;
+    band: "Alta" | "Media" | "Baja";
+    verdict: string;
+    estimatedMonths: string;
+  };
 }
 
 export interface ExternalSimOverride {

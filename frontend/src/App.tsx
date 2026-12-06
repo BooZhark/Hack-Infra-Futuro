@@ -17,6 +17,7 @@ import { SimulatorPanel } from "./components/SimulatorPanel";
 import { CopilotPanel } from "./components/CopilotPanel";
 import { ParticipationPanel } from "./components/ParticipationPanel";
 import {
+  CopilotMessage,
   ExternalSimOverride,
   FeedbackEntry,
   InspectorTab,
@@ -64,6 +65,54 @@ const DEFAULT_FALLBACK_ZONE: ZoneCatalogEntry = {
   cromaSearchHint: "plan regulador comunal Las Condes antejardín comercio",
 };
 
+const COPILOT_STORAGE_KEY = "trazo_copilot_history_v1";
+const MAX_STORED_COPILOT_MESSAGES = 30;
+type CopilotHistoryMap = Record<QuadrantId, CopilotMessage[]>;
+
+function isValidCopilotMessage(value: unknown): value is CopilotMessage {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Partial<CopilotMessage>;
+  return (
+    typeof candidate.id === "string" &&
+    (candidate.role === "user" || candidate.role === "assistant") &&
+    typeof candidate.text === "string"
+  );
+}
+
+function loadCopilotHistory(): CopilotHistoryMap {
+  const empty: CopilotHistoryMap = { las_condes: [], nunoa: [] };
+  if (typeof window === "undefined") return empty;
+  try {
+    const raw = window.sessionStorage.getItem(COPILOT_STORAGE_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as Partial<Record<QuadrantId, unknown>>;
+    if (!parsed || typeof parsed !== "object") return empty;
+    return {
+      las_condes: Array.isArray(parsed.las_condes)
+        ? parsed.las_condes.filter(isValidCopilotMessage).slice(-MAX_STORED_COPILOT_MESSAGES)
+        : [],
+      nunoa: Array.isArray(parsed.nunoa)
+        ? parsed.nunoa.filter(isValidCopilotMessage).slice(-MAX_STORED_COPILOT_MESSAGES)
+        : [],
+    };
+  } catch {
+    return empty;
+  }
+}
+
+function saveCopilotHistory(map: CopilotHistoryMap) {
+  if (typeof window === "undefined") return;
+  try {
+    const payload: CopilotHistoryMap = {
+      las_condes: map.las_condes.slice(-MAX_STORED_COPILOT_MESSAGES),
+      nunoa: map.nunoa.slice(-MAX_STORED_COPILOT_MESSAGES),
+    };
+    window.sessionStorage.setItem(COPILOT_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota or private browsing restrictions
+  }
+}
+
 export function App() {
   const [zones, setZones] = useState<ZoneCatalogEntry[]>([]);
   const [integrations, setIntegrations] = useState<IntegrationStatus>({
@@ -95,6 +144,10 @@ export function App() {
   const [activeSiiProp, setActiveSiiProp] = useState<SiiPropertyData | null>(null);
   const [externalSimOverride, setExternalSimOverride] =
     useState<ExternalSimOverride | null>(null);
+  const [copilotMessagesByQuadrant, setCopilotMessagesByQuadrant] =
+    useState<CopilotHistoryMap>(() => loadCopilotHistory());
+  const [copilotLoadingQuadrant, setCopilotLoadingQuadrant] =
+    useState<QuadrantId | null>(null);
 
   const [glbUrl, setGlbUrl] = useState<string | null>(null);
   const [glbLabel, setGlbLabel] = useState<string | null>(null);
@@ -102,6 +155,15 @@ export function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const glbUrlRef = useRef<string | null>(null);
   const quadrantRequestIdRef = useRef(0);
+  const quadrantIdRef = useRef<QuadrantId>(quadrantId);
+
+  useEffect(() => {
+    quadrantIdRef.current = quadrantId;
+  }, [quadrantId]);
+
+  useEffect(() => {
+    saveCopilotHistory(copilotMessagesByQuadrant);
+  }, [copilotMessagesByQuadrant]);
 
   useEffect(() => {
     glbUrlRef.current = glbUrl;
@@ -213,6 +275,35 @@ export function App() {
       setActiveLayer(suggestedLayer);
     }
   }, []);
+
+  const handleAppendCopilotMessage = useCallback(
+    (targetQuadrant: QuadrantId, msg: CopilotMessage) => {
+      setCopilotMessagesByQuadrant((prev) => ({
+        ...prev,
+        [targetQuadrant]: [...(prev[targetQuadrant] || []), msg].slice(
+          -MAX_STORED_COPILOT_MESSAGES
+        ),
+      }));
+    },
+    []
+  );
+
+  const handleClearCopilotMessages = useCallback((targetQuadrant: QuadrantId) => {
+    setCopilotMessagesByQuadrant((prev) => ({
+      ...prev,
+      [targetQuadrant]: [],
+    }));
+  }, []);
+
+  const handleSetCopilotLoading = useCallback(
+    (targetQuadrant: QuadrantId, isLoading: boolean) => {
+      setCopilotLoadingQuadrant((prev) => {
+        if (isLoading) return targetQuadrant;
+        return prev === targetQuadrant ? null : prev;
+      });
+    },
+    []
+  );
 
   useEffect(() => {
     if (!sunPlaying) return;
@@ -826,9 +917,21 @@ export function App() {
                     : zones.map((z) => z.id)
                 }
                 elevenlabsConfigured={integrations.elevenlabs}
-                onHighlightZones={handleHighlightZones}
-                onFlyTo={(targetId) => setFlyRequest({ targetId, nonce: Date.now() })}
-                onSetSunHour={(hour) => {
+                messages={copilotMessagesByQuadrant[quadrantId] || []}
+                loading={copilotLoadingQuadrant === quadrantId}
+                onAppendMessage={handleAppendCopilotMessage}
+                onClearMessages={handleClearCopilotMessages}
+                onSetLoading={handleSetCopilotLoading}
+                onHighlightZones={(ids, layer, targetQ) => {
+                  if (targetQ && targetQ !== quadrantIdRef.current) return;
+                  handleHighlightZones(ids, layer);
+                }}
+                onFlyTo={(targetId, targetQ) => {
+                  if (targetQ && targetQ !== quadrantIdRef.current) return;
+                  setFlyRequest({ targetId, nonce: Date.now() });
+                }}
+                onSetSunHour={(hour, targetQ) => {
+                  if (targetQ && targetQ !== quadrantIdRef.current) return;
                   setSunPlaying(false);
                   setSunHour(hour);
                 }}

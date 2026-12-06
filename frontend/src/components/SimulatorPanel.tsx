@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  Gauge,
   Handshake,
+  Leaf,
   Loader2,
   Ruler,
   SlidersHorizontal,
@@ -55,6 +57,7 @@ export function SimulatorPanel({
   const [optLoading, setOptLoading] = useState(false);
   const [optError, setOptError] = useState<string | null>(null);
   const [optimization, setOptimization] = useState<OptimizationSuggestion | null>(null);
+  const [justAppliedOptimization, setJustAppliedOptimization] = useState(false);
 
   const [consensusLoading, setConsensusLoading] = useState(false);
   const [consensusError, setConsensusError] = useState<string | null>(null);
@@ -281,6 +284,7 @@ export function SimulatorPanel({
       setLandUse(sc.recommendedLandUse);
       setGroundFloorCommerce(sc.recommendedGroundFloorCommerce);
     }
+    setJustAppliedOptimization(true);
     setOptimization(null);
   }
 
@@ -297,6 +301,7 @@ export function SimulatorPanel({
       if (typeof pending.lotAreaM2 === "number") setLotAreaM2(pending.lotAreaM2);
       return;
     }
+    setJustAppliedOptimization(false);
     setFloors(isParkId(selectedZone.id) ? 4 : Math.max(4, selectedZone.currentFloors));
     setLandUse(
       selectedZone.allowedUses[0] === "area_verde" ? "mixto" : selectedZone.allowedUses[0] || "mixto"
@@ -321,6 +326,15 @@ export function SimulatorPanel({
     selectedZone.maxFloors,
   ]);
 
+  const existingFloors =
+    selectedBuilding && !selectedBuilding.isVacantLot && !isParkId(selectedBuilding.buildingId)
+      ? selectedBuilding.estimatedFloors
+      : undefined;
+  const existingFootprintM2 =
+    selectedBuilding && !selectedBuilding.isVacantLot && !isParkId(selectedBuilding.buildingId)
+      ? selectedBuilding.footprintM2
+      : undefined;
+
   // Debounced simulation call to avoid spamming backend during slider drag
   useEffect(() => {
     const controller = new AbortController();
@@ -337,6 +351,8 @@ export function SimulatorPanel({
             groundFloorCommerce,
             lotAreaM2,
             coveragePct,
+            existingFloors,
+            existingFootprintM2,
           }),
         });
         const data = (await res.json()) as { ok: boolean; simulation?: SimulationOutput };
@@ -349,6 +365,23 @@ export function SimulatorPanel({
             coveragePct,
             status: data.simulation.status,
             effectiveMaxFloors: data.simulation.effectiveMaxFloors,
+            environmental: data.simulation.environmental
+              ? {
+                  seiaStatus: data.simulation.environmental.seiaStatus,
+                  requiresPpdaCompensation: data.simulation.environmental.requiresPpdaCompensation,
+                  demolitionWasteTons: data.simulation.environmental.demolitionWasteTons,
+                  embodiedCarbonTons: data.simulation.environmental.embodiedCarbonTons,
+                  permeableSoilPct: data.simulation.environmental.permeableSoilPct,
+                }
+              : undefined,
+            approval: data.simulation.approval
+              ? {
+                  probabilityPct: data.simulation.approval.probabilityPct,
+                  band: data.simulation.approval.band,
+                  verdict: data.simulation.approval.verdict,
+                  estimatedMonths: data.simulation.approval.estimatedMonths,
+                }
+              : undefined,
           });
         }
       } catch {
@@ -367,6 +400,9 @@ export function SimulatorPanel({
     groundFloorCommerce,
     lotAreaM2,
     coveragePct,
+    existingFloors,
+    existingFootprintM2,
+    feedbackCount,
     onSimulationUpdate,
   ]);
 
@@ -499,7 +535,10 @@ export function SimulatorPanel({
               min={1}
               max={30}
               value={floors}
-              onChange={(e) => setFloors(Number(e.target.value))}
+              onChange={(e) => {
+                setJustAppliedOptimization(false);
+                setFloors(Number(e.target.value));
+              }}
               aria-label="Altura propuesta en pisos"
               className="trazo-slider mt-2 w-full"
             />
@@ -524,7 +563,10 @@ export function SimulatorPanel({
               <label className="text-[11px] text-stone-600">Uso propuesto</label>
               <select
                 value={landUse}
-                onChange={(e) => setLandUse(e.target.value as LandUseType)}
+                onChange={(e) => {
+                  setJustAppliedOptimization(false);
+                  setLandUse(e.target.value as LandUseType);
+                }}
                 className="mt-1 w-full rounded-lg border border-stone-200 bg-[#FAF8F5] px-2.5 py-1.5 text-xs text-stone-900 outline-none transition-colors focus:border-[#C2593F] focus:bg-white"
               >
                 <option value="oficinas">Oficinas</option>
@@ -541,7 +583,10 @@ export function SimulatorPanel({
                 max={15000}
                 step={100}
                 value={lotAreaM2}
-                onChange={(e) => setLotAreaM2(Number(e.target.value))}
+                onChange={(e) => {
+                  setJustAppliedOptimization(false);
+                  setLotAreaM2(Number(e.target.value));
+                }}
                 className="mt-1 w-full rounded-lg border border-stone-200 bg-[#FAF8F5] px-2.5 py-1.5 font-mono text-xs tabular-nums text-stone-900 outline-none transition-colors focus:border-[#C2593F] focus:bg-white"
               />
             </div>
@@ -558,7 +603,10 @@ export function SimulatorPanel({
               max={85}
               step={5}
               value={coveragePct}
-              onChange={(e) => setCoveragePct(Number(e.target.value))}
+              onChange={(e) => {
+                setJustAppliedOptimization(false);
+                setCoveragePct(Number(e.target.value));
+              }}
               aria-label="Porcentaje de ocupación primer piso"
               className="trazo-slider mt-2 w-full"
             />
@@ -568,7 +616,10 @@ export function SimulatorPanel({
             <input
               type="checkbox"
               checked={groundFloorCommerce}
-              onChange={(e) => setGroundFloorCommerce(e.target.checked)}
+              onChange={(e) => {
+                setJustAppliedOptimization(false);
+                setGroundFloorCommerce(e.target.checked);
+              }}
               className="rounded accent-[#C2593F]"
             />
             <span>Placa comercial en 1er piso (+1 piso incentivo)</span>
@@ -595,7 +646,8 @@ export function SimulatorPanel({
               </div>
             </div>
 
-            {result.status !== "compliant" && (
+            {(result.status === "violation" ||
+              (result.status === "warning" && !justAppliedOptimization)) && (
               <button
                 type="button"
                 onClick={handleOptimize}
@@ -671,6 +723,85 @@ export function SimulatorPanel({
             </div>
           )}
 
+          {/* Weighted Approval Prediction */}
+          {result.approval && (
+            <div className="rounded-lg border border-stone-200/90 bg-[#FAF8F5] p-3.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 font-semibold text-stone-900">
+                  <Gauge
+                    className={`h-3.5 w-3.5 ${
+                      result.approval.band === "Alta"
+                        ? "text-emerald-600"
+                        : result.approval.band === "Media"
+                          ? "text-amber-600"
+                          : "text-red-600"
+                    }`}
+                  />
+                  Probabilidad de Aprobación DOM
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                      result.approval.band === "Alta"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : result.approval.band === "Media"
+                          ? "bg-amber-100 text-amber-800"
+                          : "bg-red-100 text-red-700"
+                    }`}
+                  >
+                    {result.approval.probabilityPct}% · {result.approval.band}
+                  </span>
+                </div>
+              </div>
+
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-stone-200/80">
+                <div
+                  className={`h-full rounded-full transition-[width] duration-200 ${
+                    result.approval.band === "Alta"
+                      ? "bg-emerald-500"
+                      : result.approval.band === "Media"
+                        ? "bg-amber-500"
+                        : "bg-red-500"
+                  }`}
+                  style={{ width: `${result.approval.probabilityPct}%` }}
+                />
+              </div>
+
+              <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-medium text-stone-800">{result.approval.verdict}</span>
+                <span className="shrink-0 rounded border border-stone-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-stone-600">
+                  {result.approval.estimatedMonths}
+                </span>
+              </div>
+
+              {result.approval.factors.length > 0 && (
+                <ul className="mt-2.5 space-y-1.5 border-t border-stone-200/70 pt-2 text-[11px]">
+                  {result.approval.factors.map((factor, idx) => (
+                    <li key={idx} className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="font-medium text-stone-800">{factor.label}:</span>{" "}
+                        <span className="text-stone-500">{factor.detail}</span>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
+                          factor.impact === "positive"
+                            ? "bg-emerald-50 text-emerald-700"
+                            : "bg-red-50 text-red-700"
+                        }`}
+                      >
+                        {factor.delta > 0 ? `+${factor.delta}` : factor.delta}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              <p className="mt-2 border-t border-stone-200/60 pt-1.5 text-[10px] text-stone-400">
+                {result.approval.methodologyNote}
+              </p>
+            </div>
+          )}
+
           {/* Hairline Normative Checklist */}
           <div className="divide-y divide-stone-200/70 border-t border-stone-200/80 pt-1">
             {result.checks.map((chk, idx) => (
@@ -731,6 +862,85 @@ export function SimulatorPanel({
                 </li>
               ))}
             </ul>
+
+            {/* Environmental Impact & SEIA / PPDA RM */}
+            {result.environmental && (
+              <div className="mt-4 border-t border-stone-200/70 pt-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-stone-900">
+                    <Leaf className="h-3.5 w-3.5 text-emerald-600" />
+                    <span>Impacto Ambiental</span>
+                  </div>
+                  <span
+                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-medium ${
+                      result.environmental.seiaStatus === "Requiere DIA (SEIA)"
+                        ? "bg-red-50 text-red-700"
+                        : result.environmental.seiaStatus === "Evaluar Pertinencia SEIA"
+                          ? "bg-amber-50 text-amber-800"
+                          : "bg-emerald-50 text-emerald-800"
+                    }`}
+                  >
+                    {result.environmental.seiaStatus}
+                  </span>
+                </div>
+
+                <p className="mt-1.5 text-[11px] leading-relaxed text-stone-500">
+                  {result.environmental.seiaReason}
+                </p>
+
+                {(result.environmental.replacesExistingBuilding ||
+                  result.environmental.requiresPpdaCompensation) && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {result.environmental.replacesExistingBuilding && (
+                      <span className="rounded bg-amber-50 px-2 py-0.5 font-mono text-[10px] text-amber-800">
+                        Reemplazo inmueble · incluye RCD demolición
+                      </span>
+                    )}
+                    {result.environmental.requiresPpdaCompensation && (
+                      <span className="rounded bg-stone-100 px-2 py-0.5 font-mono text-[10px] text-stone-700">
+                        Compensación PPDA RM
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <div className="mt-2.5 grid grid-cols-4 divide-x divide-stone-200/80 border-y border-stone-200/80 py-2 text-center">
+                  <div className="pr-1">
+                    <div className="text-[9px] text-stone-400">Suelo perm.</div>
+                    <div className="mt-0.5 font-mono text-[11px] font-semibold tabular-nums text-stone-900">
+                      {result.environmental.permeableSoilPct}%
+                    </div>
+                  </div>
+                  <div className="px-1">
+                    <div className="text-[9px] text-stone-400">RCD obra</div>
+                    <div className="mt-0.5 font-mono text-[11px] font-semibold tabular-nums text-stone-900">
+                      {result.environmental.demolitionWasteTons.toLocaleString("es-CL")}t
+                    </div>
+                  </div>
+                  <div className="px-1">
+                    <div className="text-[9px] text-stone-400">CO₂e</div>
+                    <div className="mt-0.5 font-mono text-[11px] font-semibold tabular-nums text-stone-900">
+                      {result.environmental.embodiedCarbonTons.toLocaleString("es-CL")}t
+                    </div>
+                  </div>
+                  <div className="pl-1">
+                    <div className="text-[9px] text-stone-400">Agua/día</div>
+                    <div className="mt-0.5 font-mono text-[11px] font-semibold tabular-nums text-stone-900">
+                      {result.environmental.dailyWaterM3}m³
+                    </div>
+                  </div>
+                </div>
+
+                <ul className="mt-2 space-y-1 text-[11px] text-stone-600">
+                  {result.environmental.mitigations.map((m, i) => (
+                    <li key={i} className="flex gap-2">
+                      <span className="font-mono text-emerald-600">—</span>
+                      <span>{m}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             {/* Early Agreements (Simulador <-> Vecinos AI Bridge) */}
             <div className="mt-4 border-t border-stone-200/70 pt-3.5">

@@ -186,6 +186,8 @@ app.post("/api/simulate", (req, res) => {
     groundFloorCommerce?: unknown;
     lotAreaM2?: unknown;
     coveragePct?: unknown;
+    existingFloors?: unknown;
+    existingFootprintM2?: unknown;
   };
 
   if (!isNonEmptyString(body.zoneId)) {
@@ -201,6 +203,8 @@ app.post("/api/simulate", (req, res) => {
     groundFloorCommerce: Boolean(body.groundFloorCommerce),
     lotAreaM2: Number(body.lotAreaM2 ?? 1800),
     coveragePct: Number(body.coveragePct ?? 50),
+    existingFloors: body.existingFloors ? Number(body.existingFloors) : undefined,
+    existingFootprintM2: body.existingFootprintM2 ? Number(body.existingFootprintM2) : undefined,
   });
 
   res.json({ ok: true, simulation });
@@ -300,7 +304,7 @@ app.post(
               typeof (h as { text?: unknown }).text === "string" &&
               (h as { text: string }).text.trim().length > 0
           )
-          .slice(-6)
+          .slice(-8)
       : [];
 
     const result = await answerTerritorialQuestion({

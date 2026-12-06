@@ -678,7 +678,7 @@ export function SimulatorPanel({
                   Escenarios de Cabida Óptima
                 </span>
                 <span className="font-mono text-[10px] text-stone-500">
-                  {optimization.mode === "llm" ? "IA Mistral" : "Cálculo PRC"}
+                  {optimization.mode === "llm" ? "IA Trazo" : "Cálculo PRC"}
                 </span>
               </div>
               <p className="mt-1.5 text-[11px] leading-relaxed text-stone-700">

@@ -12,6 +12,8 @@ export interface BuildingMetadata {
 const NON_INTERACTIVE_PREFIXES = [
   "base_suelo",
   "calles",
+  "profile_",
+  "pista_recreativa",
   "plaza_peru.osm_roads",
   "plaza_peru.osm_paths",
   "plaza_peruosm_roads",
@@ -28,6 +30,42 @@ const ZONE_LABELS: Record<string, string> = {
   manzana_reyes_lavalle: "Manzana Reyes Lavalle",
   edificio_grupo_security: "Edificio Grupo Security",
   eje_apoquindo_el_golf: "Eje Apoquindo El Golf",
+  plaza_nunoa: "Plaza Ñuñoa",
+  nunoa_eje_irarrazaval: "Eje Av. Irarrázaval",
+  nunoa_plaza_entorno: "Entorno Plaza Ñuñoa",
+  nunoa_transicion_sur: "Transición Brown Sur",
+  nunoa_barrio_duble: "Barrio Dublé Almeyda",
+};
+
+const REAL_OSM_ELEMENT_NAMES: Record<string, string> = {
+  element007: "Isidora Goyenechea 2932",
+  element008: "Isidora Goyenechea 2990",
+  element009: "Isidora Goyenechea 2966",
+  element010: "Carmencita 192",
+  element011: "Café Melba · Don Carlos",
+  element015: "Av. El Bosque Norte · Avianca",
+  element016: "Embajada del Reino Unido · El Bosque Norte 125",
+  element017: "San Sebastián 2939",
+  element020: "Edificio Olimpo · San Sebastián 2881",
+  element021: "Patagonia · Don Carlos Poniente",
+  element022: "Don Carlos 2939 (Sur)",
+  element023: "Don Carlos 2985",
+  element024: "Carmencita 110",
+  element025: "Roger de Flor 2900",
+  element027: "Roger de Flor 2950 (Norte)",
+  element036: "Don Carlos 3171",
+  element037: "Don Carlos 3151",
+  element038: "La Cabrera · Isidora Goyenechea 3275",
+  element039: "La Panera Rosa · Isidora Goyenechea 3257",
+  element040: "Hijo del Sol · Isidora Goyenechea 3215",
+  element042: "Roger de Flor 2870",
+  element043: "Av. El Bosque Norte 0110 (Clínica)",
+  element046: "Castaño · Augusto Leguía Norte 123",
+  element048: "Roger de Flor 2950 (Sur)",
+  element049: "Roger de Flor 2870 (Esquina)",
+  element050: "Roger de Flor 2894",
+  element053: "Carmencita · Frente Plaza Perú",
+  element056: "Tiramisú · Isidora Goyenechea 3141",
 };
 
 export function normalizeGlbName(name: string): string {
@@ -39,9 +77,73 @@ export function isNonInteractiveGlbName(name: string): boolean {
   return NON_INTERACTIVE_PREFIXES.some((prefix) => lower.startsWith(prefix));
 }
 
+export function isParkId(id?: string | null): boolean {
+  if (!id) return false;
+  const norm = normalizeGlbName(id);
+  return norm === "plaza_peru" || norm === "plaza_nunoa";
+}
+
+export function isMeshInteractive(mesh: THREE.Mesh): boolean {
+  if (!mesh.visible || mesh.userData?.isEdgeLine) return false;
+  let cur: THREE.Object3D | null = mesh;
+  while (cur) {
+    if (!cur.visible) return false;
+    if (cur.userData?.buildingMeta) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
+function isNonInteractiveObjectByMaterial(obj: THREE.Object3D): boolean {
+  let hasMesh = false;
+  let allNonInteractive = true;
+  obj.traverse((child) => {
+    if ((child as THREE.Mesh).isMesh && !child.userData?.isEdgeLine) {
+      hasMesh = true;
+      const meshMat = (child as THREE.Mesh).material;
+      const mats: THREE.Material[] = Array.isArray(meshMat) ? meshMat : [meshMat];
+      for (const mat of mats) {
+        const mn = (mat?.name || "").toLowerCase();
+        const isRoadOrGround =
+          mn.startsWith("roads_") ||
+          mn.startsWith("paths_") ||
+          mn === "mat_base_suelo" ||
+          mn === "vegetation" ||
+          mn.startsWith("profile_");
+        if (!isRoadOrGround) {
+          allNonInteractive = false;
+        }
+      }
+    }
+  });
+  return hasMesh && allNonInteractive;
+}
+
+function inferNunoaSectorForPoint(
+  center: THREE.Vector3,
+  plazaCenter: THREE.Vector3 | null
+): { zoneId: string; sectorLabel: string } {
+  const pz = plazaCenter ? plazaCenter.z : 3814;
+  const px = plazaCenter ? plazaCenter.x : 491;
+  const dz = center.z - pz;
+  const dx = center.x - px;
+
+  if (dz < -115) {
+    return { zoneId: "nunoa_eje_irarrazaval", sectorLabel: "Eje Irarrázaval" };
+  }
+  if (dz > 95) {
+    return { zoneId: "nunoa_barrio_duble", sectorLabel: "Barrio Dublé Almeyda" };
+  }
+  if (Math.abs(dz) <= 115 && Math.abs(dx) <= 145) {
+    return { zoneId: "nunoa_plaza_entorno", sectorLabel: "Entorno Plaza Ñuñoa" };
+  }
+  return { zoneId: "nunoa_transicion_sur", sectorLabel: "Brown Sur / Trucco" };
+}
+
 function formatBuildingDisplayName(rawName: string, index?: number): string {
   const norm = normalizeGlbName(rawName);
-  const base = ZONE_LABELS[norm] || rawName.replace(/_/g, " ");
+  const realKey = norm.replace(/\./g, "");
+  const base = REAL_OSM_ELEMENT_NAMES[realKey] || ZONE_LABELS[norm] || rawName.replace(/_/g, " ");
   return typeof index === "number" ? `${base} · Edif. ${index}` : base;
 }
 
@@ -187,10 +289,9 @@ function computeBuildingMeta(
   const size = new THREE.Vector3();
   box.getSize(size);
   const realHeightM = Number(size.y.toFixed(1));
-  const estimatedFloors =
-    normalizeGlbName(buildingId) === "plaza_peru"
-      ? 0
-      : Math.max(1, Math.round(realHeightM / 3.5));
+  const estimatedFloors = isParkId(buildingId)
+    ? 0
+    : Math.max(1, Math.round(realHeightM / 3.5));
   const footprintM2 = Math.max(1, Math.round(size.x * size.z));
   return {
     buildingId,
@@ -212,6 +313,22 @@ export function splitMergedGlbBuildings(root: THREE.Group): BuildingMetadata[] {
   const catalogIds = new Set(Object.keys(ZONE_LABELS));
   const discoveredMeta: BuildingMetadata[] = [];
 
+  // Hide Blosm road profile helper meshes if present
+  for (const child of root.children) {
+    if (child.name.toLowerCase().startsWith("profile_")) {
+      child.visible = false;
+    }
+  }
+
+  const plazaNunoaObj = root.getObjectByName("plaza_nunoa");
+  const isNunoaScene = Boolean(plazaNunoaObj);
+  let plazaNunoaCenter: THREE.Vector3 | null = null;
+  if (plazaNunoaObj) {
+    const pb = new THREE.Box3().setFromObject(plazaNunoaObj);
+    plazaNunoaCenter = new THREE.Vector3();
+    pb.getCenter(plazaNunoaCenter);
+  }
+
   // Collect candidate building containers (direct children of root or plaza_peruosm_buildings)
   const buildingContainers: THREE.Object3D[] = [];
   for (const child of root.children) {
@@ -219,21 +336,29 @@ export function splitMergedGlbBuildings(root: THREE.Group): BuildingMetadata[] {
     const norm = normalizeGlbName(child.name);
     if (norm === "plaza_peruosm_buildings" || norm === "plaza_peru_osm_buildings") {
       for (const bChild of child.children) {
-        if (!isNonInteractiveGlbName(bChild.name)) {
+        if (!isNonInteractiveGlbName(bChild.name) && !isNonInteractiveObjectByMaterial(bChild)) {
           buildingContainers.push(bChild);
         }
       }
-    } else {
+    } else if (norm === "plaza_nunoa" || norm === "plaza_peru") {
+      buildingContainers.push(child);
+    } else if (norm === "plaza_nunoa001" || norm === "plaza_nunoa.001") {
+      // Duplicate helper slab in Ñuñoa scene; hide to avoid confusion
+      child.visible = false;
+    } else if (!isNonInteractiveObjectByMaterial(child)) {
       buildingContainers.push(child);
     }
   }
 
+  const nunoaElementCounters = new Map<string, number>();
+
   for (const container of buildingContainers) {
     const normName = normalizeGlbName(container.name);
-    const parentZoneId = catalogIds.has(normName) ? normName : null;
+    let parentZoneId: string | null = catalogIds.has(normName) ? normName : null;
 
-    if (normName === "plaza_peru") {
-      const meta = computeBuildingMeta(container, "plaza_peru", "Plaza Perú", "plaza_peru");
+    if (normName === "plaza_peru" || normName === "plaza_nunoa") {
+      const label = normName === "plaza_nunoa" ? "Plaza Ñuñoa" : "Plaza Perú";
+      const meta = computeBuildingMeta(container, normName, label, normName);
       container.userData.buildingMeta = meta;
       discoveredMeta.push(meta);
       continue;
@@ -261,10 +386,27 @@ export function splitMergedGlbBuildings(root: THREE.Group): BuildingMetadata[] {
       for (const { mesh } of meshComponents) {
         attachArchitecturalEdges(mesh);
       }
+
+      let displayName = formatBuildingDisplayName(container.name);
+      if (isNunoaScene) {
+        const box = new THREE.Box3().setFromObject(container);
+        const center = new THREE.Vector3();
+        box.getCenter(center);
+        const inferred = inferNunoaSectorForPoint(center, plazaNunoaCenter);
+        if (!parentZoneId) {
+          parentZoneId = inferred.zoneId;
+        }
+        if (/^element(\.\d+|\d+)?$/i.test(container.name)) {
+          const nextNum = (nunoaElementCounters.get(inferred.sectorLabel) || 0) + 1;
+          nunoaElementCounters.set(inferred.sectorLabel, nextNum);
+          displayName = `${inferred.sectorLabel} · Edif. ${nextNum}`;
+        }
+      }
+
       const meta = computeBuildingMeta(
         container,
         container.name,
-        formatBuildingDisplayName(container.name),
+        displayName,
         parentZoneId
       );
       container.userData.buildingMeta = meta;

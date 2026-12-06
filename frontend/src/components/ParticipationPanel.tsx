@@ -70,29 +70,24 @@ export function ParticipationPanel({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {/* Structured Citizen Input Form */}
-      <form
-        onSubmit={handleSubmit}
-        className="rounded-xl border border-white/10 bg-zinc-900/70 p-3.5"
-      >
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
-            <MessageSquarePlus className="h-3.5 w-3.5 text-pink-400" />
-            <span>Aporte vecinal · {selectedZone.name}</span>
-          </div>
+      <form onSubmit={handleSubmit}>
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-stone-900">
+          <MessageSquarePlus className="h-3.5 w-3.5 text-[#C2593F]" />
+          <span className="truncate">Aporte vecinal · {selectedZone.name}</span>
         </div>
 
-        <p className="mt-1 text-[11px] text-zinc-400">
+        <p className="mt-1 text-[11px] text-stone-500">
           Captura prioridades concretas por manzana, más allá de un simple &quot;sí o no&quot;.
         </p>
 
         <div className="mt-2.5">
-          <label className="text-[10px] text-zinc-400">Tu perfil en el barrio</label>
+          <label className="text-[10px] text-stone-500">Perfil en el barrio</label>
           <select
             value={role}
             onChange={(e) => setRole(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-white/10 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 outline-none focus:border-violet-500"
+            className="mt-1 w-full rounded-lg border border-stone-200 bg-[#FAF8F5] px-2.5 py-1.5 text-xs text-stone-900 outline-none transition-colors focus:border-[#C2593F] focus:bg-white"
           >
             <option value="Residente">Residente</option>
             <option value="Trabajador">Trabajador del sector</option>
@@ -102,7 +97,7 @@ export function ParticipationPanel({
         </div>
 
         <div className="mt-2.5">
-          <label className="text-[10px] text-zinc-400">Prioridades para esta manzana</label>
+          <label className="text-[10px] text-stone-500">Prioridades para esta manzana</label>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {PRIORITY_OPTIONS.map((opt) => {
               const active = priorities.includes(opt);
@@ -111,10 +106,10 @@ export function ParticipationPanel({
                   key={opt}
                   type="button"
                   onClick={() => togglePriority(opt)}
-                  className={`rounded-full border px-2.5 py-1 text-[11px] transition ${
+                  className={`rounded-md border px-2.5 py-1 text-[11px] transition-colors duration-150 active:scale-[0.97] ${
                     active
-                      ? "border-pink-500/60 bg-pink-500/20 text-pink-200"
-                      : "border-white/10 bg-zinc-950 text-zinc-400 hover:text-zinc-200"
+                      ? "border-[#C2593F]/45 bg-[#FDF8F6] font-medium text-[#9F412A]"
+                      : "border-stone-200 bg-[#FAF8F5] text-stone-600 hover:border-stone-300 hover:text-stone-900"
                   }`}
                 >
                   {opt}
@@ -129,13 +124,13 @@ export function ParticipationPanel({
           value={comment}
           onChange={(e) => setComment(e.target.value)}
           placeholder="¿Qué mitigación o mejora debería exigir este sector?"
-          className="mt-2.5 w-full rounded-lg border border-white/10 bg-zinc-950 px-2.5 py-2 text-xs text-zinc-100 outline-none focus:border-violet-500"
+          className="mt-2.5 w-full rounded-lg border border-stone-200 bg-[#FAF8F5] px-2.5 py-2 text-xs text-stone-900 placeholder-stone-400 outline-none transition-colors focus:border-[#C2593F] focus:bg-white"
         />
 
         <button
           type="submit"
           disabled={submitting || !comment.trim()}
-          className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-pink-600 px-3 py-2 text-xs font-medium text-white transition hover:bg-pink-500 disabled:opacity-50"
+          className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-lg bg-[#C2593F] px-3 py-2 text-xs font-medium text-white shadow-sm transition-colors duration-150 hover:bg-[#A84931] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C2593F]/50 active:scale-[0.98] disabled:opacity-50"
         >
           {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
           Registrar aporte en el mapa 3D
@@ -143,21 +138,26 @@ export function ParticipationPanel({
       </form>
 
       {/* Consensus Bars */}
-      <div className="rounded-xl border border-white/10 bg-zinc-900/70 p-3.5">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
-          <Users className="h-3.5 w-3.5 text-violet-400" />
-          <span>Consenso ciudadano del cuadrante ({feedbackItems.length})</span>
+      <div className="border-t border-stone-200/80 pt-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-stone-900">
+            <Users className="h-3.5 w-3.5 text-[#C2593F]" />
+            <span>Consenso ciudadano del cuadrante</span>
+          </div>
+          <span className="font-mono text-[10px] tabular-nums text-stone-400">
+            {feedbackItems.length} aportes
+          </span>
         </div>
-        <div className="mt-2.5 space-y-2">
+        <div className="mt-3 space-y-2.5">
           {counts.map((c) => (
             <div key={c.label}>
               <div className="flex justify-between text-[11px]">
-                <span className="text-zinc-300">{c.label}</span>
-                <span className="font-mono text-zinc-400">{c.count}</span>
+                <span className="text-stone-700">{c.label}</span>
+                <span className="font-mono tabular-nums text-stone-500">{c.count}</span>
               </div>
-              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+              <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-stone-100">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-violet-500 to-pink-500"
+                  className="h-full rounded-full bg-[#C2593F] transition-[width] duration-200"
                   style={{ width: `${(c.count / maxCount) * 100}%` }}
                 />
               </div>
@@ -167,41 +167,45 @@ export function ParticipationPanel({
       </div>
 
       {/* Zone-specific feedback list */}
-      <div className="space-y-2">
-        <h4 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-          Aportes en {selectedZone.name} ({zoneFeedback.length})
-        </h4>
+      <div className="space-y-2 border-t border-stone-200/80 pt-4">
+        <div className="flex items-center justify-between">
+          <h4 className="font-mono text-[10px] font-medium uppercase tracking-wider text-stone-400">
+            Aportes en {selectedZone.name}
+          </h4>
+          <span className="font-mono text-[10px] tabular-nums text-stone-400">
+            {zoneFeedback.length}
+          </span>
+        </div>
         {zoneFeedback.length === 0 ? (
-          <p className="rounded-lg border border-white/5 bg-zinc-900/40 p-3 text-xs text-zinc-500">
+          <p className="py-2 text-xs text-stone-500">
             Aún no hay comentarios en esta manzana. Sé el primero en registrar una prioridad.
           </p>
         ) : (
-          zoneFeedback.map((fb) => (
-            <div
-              key={fb.id}
-              className="rounded-lg border border-white/10 bg-zinc-900/60 p-2.5 text-xs"
-            >
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-pink-300">{fb.role}</span>
-                {fb.isSeed && (
-                  <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[9px] text-zinc-400">
-                    Ejemplo inicial
-                  </span>
-                )}
+          <div className="divide-y divide-stone-200/70">
+            {zoneFeedback.map((fb) => (
+              <div key={fb.id} className="py-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-[#9F412A]">{fb.role}</span>
+                  {fb.isSeed && (
+                    <span className="font-mono text-[9px] text-stone-400">
+                      Registro base
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 leading-relaxed text-stone-700">{fb.comment}</p>
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {fb.priorities.map((p) => (
+                    <span
+                      key={p}
+                      className="rounded bg-stone-100 px-1.5 py-0.5 text-[10px] text-stone-600"
+                    >
+                      {p}
+                    </span>
+                  ))}
+                </div>
               </div>
-              <p className="mt-1 text-zinc-200">{fb.comment}</p>
-              <div className="mt-1.5 flex flex-wrap gap-1">
-                {fb.priorities.map((p) => (
-                  <span
-                    key={p}
-                    className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300"
-                  >
-                    {p}
-                  </span>
-                ))}
-              </div>
-            </div>
-          ))
+            ))}
+          </div>
         )}
       </div>
     </div>

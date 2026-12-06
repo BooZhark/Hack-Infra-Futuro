@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Loader2, Send, Sparkles, Volume2 } from "lucide-react";
+import { ArrowUpRight, Loader2, MessagesSquare, Send, Volume2 } from "lucide-react";
 import { CopilotMessage, LayerType, ZoneCatalogEntry } from "../types";
 
 interface CopilotPanelProps {
@@ -9,10 +9,23 @@ interface CopilotPanelProps {
 }
 
 const QUICK_PROMPTS = [
-  "¿Qué permite construir el PRC en Isidora Goyenechea y cuál es la excepción gastronómica?",
-  "¿Dónde están las zonas con mayor avalúo UF/m² en este cuadrante?",
-  "¿Cómo protegemos Plaza Perú de conos de sombra en Don Carlos?",
-  "¿Qué normas de Ley Chile y Contraloría aplican a permisos en El Golf?",
+  {
+    tag: "PRC · Isidora",
+    query:
+      "¿Qué permite construir el PRC en Isidora Goyenechea y cuál es la excepción gastronómica?",
+  },
+  {
+    tag: "SII · Avalúos",
+    query: "¿Dónde están las zonas con mayor avalúo UF/m² en este cuadrante?",
+  },
+  {
+    tag: "Sombra · Plaza Perú",
+    query: "¿Cómo protegemos Plaza Perú de conos de sombra en Don Carlos?",
+  },
+  {
+    tag: "Legal · CGR",
+    query: "¿Qué normas de Ley Chile y Contraloría aplican a permisos en El Golf?",
+  },
 ];
 
 export function CopilotPanel({
@@ -23,13 +36,7 @@ export function CopilotPanel({
   const [question, setQuestion] = useState("");
   const [loading, setLoading] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<CopilotMessage[]>([
-    {
-      id: "welcome",
-      role: "assistant",
-      text: "Hola, soy el Copiloto Territorial 3D de El Golf. Pregúntame sobre normativa del PRC de Las Condes, avalúos del SII, dictámenes o impactos en el barrio y te mostraré las manzanas directamente en el modelo 3D.",
-    },
-  ]);
+  const [messages, setMessages] = useState<CopilotMessage[]>([]);
 
   async function askQuestion(textToAsk: string) {
     const clean = textToAsk.trim();
@@ -130,92 +137,150 @@ export function CopilotPanel({
 
   return (
     <div className="flex h-full flex-col gap-3">
-      {/* Quick prompt chips */}
-      <div className="flex flex-wrap gap-1.5">
-        {QUICK_PROMPTS.map((q) => (
-          <button
-            key={q}
-            type="button"
-            onClick={() => askQuestion(q)}
-            className="rounded-lg border border-white/10 bg-zinc-900/80 px-2.5 py-1 text-left text-[11px] text-zinc-300 transition hover:border-violet-500/50 hover:text-white"
-          >
-            {q}
-          </button>
-        ))}
-      </div>
-
-      {/* Messages feed */}
-      <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
-        {messages.map((msg) => (
-          <div
-            key={msg.id}
-            className={`rounded-xl border p-3 text-xs ${
-              msg.role === "user"
-                ? "ml-6 border-violet-500/30 bg-violet-500/15 text-violet-100"
-                : "mr-2 border-white/10 bg-zinc-900/80 text-zinc-200"
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                {msg.role === "assistant" && <Sparkles className="h-3 w-3 text-violet-400" />}
-                {msg.role === "user" ? "Tú" : "Copiloto URBE 3D"}
-                {msg.cromaLiveUsed && (
-                  <span className="ml-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] text-emerald-300">
-                    Croma en vivo
-                  </span>
-                )}
-              </span>
-
-              {msg.role === "assistant" && (
-                <button
-                  type="button"
-                  onClick={() => speakText(msg)}
-                  className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-zinc-950/70 px-2 py-0.5 text-[10px] text-zinc-300 hover:border-violet-500/40 hover:text-white"
-                >
-                  <Volume2 className="h-3 w-3 text-violet-400" />
-                  {speakingId === msg.id ? "Detener" : "Escuchar"}
-                </button>
-              )}
+      {messages.length === 0 ? (
+        <div className="flex-1 space-y-4 overflow-y-auto pr-0.5">
+          <div className="border-b border-stone-200/80 pb-3.5">
+            <div className="flex items-center gap-2 text-xs font-semibold text-stone-900">
+              <MessagesSquare className="h-3.5 w-3.5 text-[#C2593F]" />
+              <span>Consultor Normativo y Catastral</span>
             </div>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-stone-500">
+              Cruza el PRC de Las Condes, dictámenes de Contraloría y Ley Chile (Croma) e ilumina
+              las manzanas relevantes directo en la maqueta 3D.
+            </p>
+          </div>
 
-            <p className="mt-1.5 leading-relaxed">{msg.text}</p>
-
-            {msg.keyTakeaways && msg.keyTakeaways.length > 0 && (
-              <ul className="mt-2 space-y-1 border-t border-white/5 pt-2 text-[11px] text-zinc-300">
-                {msg.keyTakeaways.map((t, i) => (
-                  <li key={i} className="flex gap-1.5">
-                    <span className="text-violet-400">•</span>
-                    <span>{t}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            {msg.sources && msg.sources.length > 0 && (
-              <div className="mt-2 space-y-1 border-t border-white/5 pt-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                  Fuentes oficiales Croma
-                </div>
-                {msg.sources.map((src, idx) => (
-                  <div
-                    key={idx}
-                    className="rounded-md bg-zinc-950/80 px-2 py-1 text-[10px] text-zinc-300"
-                  >
-                    <span className="font-semibold text-emerald-300">{src.source}:</span>{" "}
-                    {src.title} {src.identifier ? `(${src.identifier})` : ""}
+          <div>
+            <div className="mb-2 font-mono text-[10px] uppercase tracking-wider text-stone-400">
+              Consultas frecuentes · {selectedZone.name}
+            </div>
+            <div className="divide-y divide-stone-200/70 border-y border-stone-200/70">
+              {QUICK_PROMPTS.map((item) => (
+                <button
+                  key={item.tag}
+                  type="button"
+                  onClick={() => askQuestion(item.query)}
+                  className="group flex w-full items-start justify-between gap-2.5 py-2.5 text-left transition-colors duration-150 hover:bg-[#FAF8F5] active:scale-[0.99]"
+                >
+                  <div className="space-y-0.5">
+                    <span className="inline-block font-mono text-[10px] font-medium text-[#C2593F]">
+                      {item.tag}
+                    </span>
+                    <p className="text-[11px] leading-snug text-stone-700 group-hover:text-stone-900">
+                      {item.query}
+                    </p>
                   </div>
-                ))}
+                  <ArrowUpRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-stone-300 transition-colors group-hover:text-[#C2593F]" />
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Compact quick prompts strip during active conversation */}
+          <div className="flex shrink-0 gap-1.5 overflow-x-auto pb-1">
+            {QUICK_PROMPTS.map((item) => (
+              <button
+                key={item.tag}
+                type="button"
+                onClick={() => askQuestion(item.query)}
+                className="shrink-0 rounded-md border border-stone-200 bg-white px-2 py-1 font-mono text-[10px] text-stone-600 transition-colors duration-150 hover:border-[#C2593F]/45 hover:text-stone-900"
+              >
+                {item.tag}
+              </button>
+            ))}
+          </div>
+
+          {/* Technical log feed */}
+          <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
+            {messages.map((msg) => (
+              <div
+                key={msg.id}
+                className={`rounded-lg p-3 text-xs ${
+                  msg.role === "user"
+                    ? "ml-6 bg-[#F6F5F1] text-stone-900"
+                    : "border border-stone-200/80 bg-white text-stone-800"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 font-mono text-[10px] font-medium uppercase tracking-wider text-stone-500">
+                    {msg.role === "user" ? "Consulta" : "Informe URBE 3D"}
+                    {msg.cromaLiveUsed && (
+                      <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] text-emerald-700">
+                        Croma en vivo
+                      </span>
+                    )}
+                  </span>
+
+                  {msg.role === "assistant" && (
+                    <button
+                      type="button"
+                      onClick={() => speakText(msg)}
+                      className="inline-flex items-center gap-1 rounded border border-stone-200 bg-[#FAF8F5] px-2 py-0.5 text-[10px] text-stone-700 transition-colors duration-150 hover:border-[#C2593F]/40 hover:text-stone-900 active:scale-[0.97]"
+                    >
+                      <Volume2 className="h-3 w-3 text-[#C2593F]" />
+                      {speakingId === msg.id ? "Detener" : "Escuchar"}
+                    </button>
+                  )}
+                </div>
+
+                <p className="mt-1.5 leading-relaxed text-stone-800">{msg.text}</p>
+
+                {msg.keyTakeaways && msg.keyTakeaways.length > 0 && (
+                  <ul className="mt-2.5 space-y-1 border-t border-stone-100 pt-2 text-[11px] text-stone-700">
+                    {msg.keyTakeaways.map((t, i) => (
+                      <li key={i} className="flex gap-2">
+                        <span className="font-mono text-[#C2593F]">—</span>
+                        <span>{t}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                {msg.sources && msg.sources.length > 0 && (
+                  <div className="mt-2.5 space-y-1.5 border-t border-stone-100 pt-2">
+                    <div className="font-mono text-[10px] uppercase tracking-wider text-stone-500">
+                      Fuentes oficiales Croma
+                    </div>
+                    {msg.sources.map((src, idx) => (
+                      <div
+                        key={idx}
+                        className="rounded-r border border-stone-200 border-l-2 border-l-[#C2593F] bg-[#FAF8F5] px-2.5 py-1.5 text-[10px] text-stone-700"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono font-semibold text-emerald-700">
+                            {src.source}
+                          </span>
+                          {src.url && (
+                            <a
+                              href={src.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="font-mono text-[9px] text-[#C2593F] underline hover:text-[#9F412A]"
+                            >
+                              Abrir fuente
+                            </a>
+                          )}
+                        </div>
+                        <p className="mt-0.5">
+                          {src.title} {src.identifier ? `(${src.identifier})` : ""}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+            {loading && (
+              <div className="flex items-center gap-2 rounded-xl border border-stone-200 bg-white p-3 text-xs text-stone-600">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C2593F]" />
+                Consultando normativa PRC y registros oficiales en Croma...
               </div>
             )}
           </div>
-        ))}
-        {loading && (
-          <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-zinc-900/70 p-3 text-xs text-zinc-400">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-violet-400" />
-            Consultando normativa PRC y registros oficiales en Croma...
-          </div>
-        )}
-      </div>
+        </>
+      )}
 
       {/* Input form */}
       <form
@@ -223,18 +288,19 @@ export function CopilotPanel({
           e.preventDefault();
           askQuestion(question);
         }}
-        className="flex gap-2 pt-1"
+        className="flex shrink-0 gap-2 pt-1"
       >
         <input
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
-          placeholder={`Pregunta sobre ${selectedZone.name}...`}
-          className="w-full rounded-lg border border-white/10 bg-zinc-900 px-3 py-2 text-xs text-zinc-100 outline-none focus:border-violet-500"
+          placeholder={`Consultar sobre ${selectedZone.name}...`}
+          className="w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-xs text-stone-900 placeholder-stone-400 shadow-sm outline-none transition-colors focus:border-[#C2593F]"
         />
         <button
           type="submit"
           disabled={loading || !question.trim()}
-          className="shrink-0 rounded-lg bg-violet-600 px-3 py-2 text-xs font-medium text-white transition hover:bg-violet-500 disabled:opacity-50"
+          aria-label="Enviar consulta"
+          className="shrink-0 rounded-lg bg-[#C2593F] px-3 py-2 text-xs font-medium text-white shadow-sm transition-colors duration-150 hover:bg-[#A84931] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C2593F]/50 active:scale-[0.97] disabled:opacity-50"
         >
           <Send className="h-3.5 w-3.5" />
         </button>

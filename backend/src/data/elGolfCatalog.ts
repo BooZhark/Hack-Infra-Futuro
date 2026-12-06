@@ -1,8 +1,10 @@
 export type ZoneCategory = "park" | "office" | "mixed" | "residential" | "commercial";
 export type LandUseType = "oficinas" | "residencial" | "comercio" | "mixto" | "area_verde";
+export type QuadrantId = "las_condes" | "nunoa";
 
 export interface ZoneCatalogEntry {
   id: string;
+  quadrant?: QuadrantId;
   name: string;
   streets: string;
   prcZone: string;
@@ -272,6 +274,148 @@ export const EL_GOLF_ZONES: ZoneCatalogEntry[] = [
   },
 ];
 
+export const NUNOA_ZONES: ZoneCatalogEntry[] = [
+  {
+    id: "plaza_nunoa",
+    quadrant: "nunoa",
+    name: "Plaza Ñuñoa",
+    streets: "Av. Irarrázaval · Jorge Washington · Manuel de Salas · Humberto Trucco",
+    prcZone: "AV-Parque (Área Verde Comunal)",
+    allowedUses: ["area_verde"],
+    maxFloors: 0,
+    maxHeightM: 0,
+    floorAreaRatio: 0,
+    occupancyMax: 0.05,
+    rasanteDeg: 60,
+    frontSetbackM: 10,
+    commerceIncentiveFloor: false,
+    gastronomySetbackException: false,
+    pedestrianOpeningM: 0,
+    summary:
+      "Centro cívico y pulmón verde de Ñuñoa frente al Teatro UC y la Municipalidad. Suelo protegido como Área Verde comunal sin edificación privada.",
+    sampleSiiRol: { comuna: "Ñuñoa", block: 800, lot: 1 },
+    position3D: [0, 0],
+    footprint3D: [4.2, 4.8],
+    currentFloors: 0,
+    estimatedAppraisalUfM2: 0,
+    category: "park",
+    cromaSearchHint: "áreas verdes bienes nacionales uso público Ñuñoa",
+  },
+  {
+    id: "nunoa_eje_irarrazaval",
+    quadrant: "nunoa",
+    name: "Eje Av. Irarrázaval · Metro Chile España",
+    streets: "Av. Irarrázaval · Jorge Washington · Manuel de Salas · Brown Norte",
+    prcZone: "Z-1 (Corredor Estructurante Modificación 18)",
+    allowedUses: ["oficinas", "comercio", "mixto", "residencial"],
+    maxFloors: 15,
+    maxHeightM: 52,
+    floorAreaRatio: 4.2,
+    occupancyMax: 0.6,
+    rasanteDeg: 60,
+    frontSetbackM: 5,
+    commerceIncentiveFloor: true,
+    gastronomySetbackException: false,
+    pedestrianOpeningM: 3,
+    summary:
+      "Franja principal sobre Av. Irarrázaval y Línea 3 del Metro. Acotada por la Modificación 18 del PRC de Ñuñoa a un tope máximo de 15 pisos con placa comercial y mitigación vial.",
+    sampleSiiRol: { comuna: "Ñuñoa", block: 3000, lot: 1 },
+    position3D: [0, -4.5],
+    footprint3D: [10.0, 2.8],
+    currentFloors: 13,
+    estimatedAppraisalUfM2: 92,
+    category: "mixed",
+    cromaSearchHint: "plan regulador comunal Ñuñoa Irarrázaval altura máxima",
+  },
+  {
+    id: "nunoa_plaza_entorno",
+    quadrant: "nunoa",
+    name: "Entorno Plaza Ñuñoa (Gastronomía & Cultura)",
+    streets: "Jorge Washington · Manuel de Salas · 19 de Abril · Irarrázaval",
+    prcZone: "Z-2 (Mixta Cultural y Gastronómica)",
+    allowedUses: ["comercio", "mixto", "residencial", "oficinas"],
+    maxFloors: 9,
+    maxHeightM: 31,
+    floorAreaRatio: 2.8,
+    occupancyMax: 0.55,
+    rasanteDeg: 60,
+    frontSetbackM: 5,
+    commerceIncentiveFloor: true,
+    gastronomySetbackException: true,
+    pedestrianOpeningM: 3,
+    summary:
+      "Borde inmediato de Plaza Ñuñoa (La Batuta, Barbazul, Teatro UC, restaurantes). Escala media controlada con rasante de 60° para proteger el asoleamiento de la plaza.",
+    sampleSiiRol: { comuna: "Ñuñoa", block: 800, lot: 1 },
+    position3D: [-4.5, 0.5],
+    footprint3D: [4.2, 4.8],
+    currentFloors: 6,
+    estimatedAppraisalUfM2: 86,
+    category: "commercial",
+    cromaSearchHint: "Ñuñoa permiso edificación comercial gastronomía plaza",
+  },
+  {
+    id: "nunoa_transicion_sur",
+    quadrant: "nunoa",
+    name: "Transición Brown Sur · Humberto Trucco",
+    streets: "Brown Sur · Humberto Trucco · Doctor Johow · Sucre",
+    prcZone: "Z-3 (Residencial Mixta Intensidad Media)",
+    allowedUses: ["residencial", "mixto", "comercio"],
+    maxFloors: 7,
+    maxHeightM: 24,
+    floorAreaRatio: 2.2,
+    occupancyMax: 0.5,
+    rasanteDeg: 60,
+    frontSetbackM: 8,
+    commerceIncentiveFloor: false,
+    gastronomySetbackException: false,
+    pedestrianOpeningM: 0,
+    summary:
+      "Zona de amortiguación entre el eje Irarrázaval y los barrios interiores. Exige 8 m de antejardín y 5 m de distanciamiento mínimo para proyectos de 4 o más pisos.",
+    sampleSiiRol: { comuna: "Ñuñoa", block: 800, lot: 1 },
+    position3D: [4.5, 1.5],
+    footprint3D: [4.5, 4.2],
+    currentFloors: 5,
+    estimatedAppraisalUfM2: 78,
+    category: "residential",
+    cromaSearchHint: "distanciamiento deslindes antejardín 8 metros Ñuñoa",
+  },
+  {
+    id: "nunoa_barrio_duble",
+    quadrant: "nunoa",
+    name: "Barrio Residencial Dublé Almeyda / Dr. Johow",
+    streets: "Dublé Almeyda · Doctor Johow · Francisco Molina Dahl",
+    prcZone: "Z-4 (Barrio Residencial Baja Altura)",
+    allowedUses: ["residencial"],
+    maxFloors: 3,
+    maxHeightM: 10,
+    floorAreaRatio: 1.4,
+    occupancyMax: 0.45,
+    rasanteDeg: 60,
+    frontSetbackM: 5,
+    commerceIncentiveFloor: false,
+    gastronomySetbackException: false,
+    pedestrianOpeningM: 0,
+    summary:
+      "Barrio residencial tradicional interior protegido contra torres en altura. Tope base de 3 pisos (~8–10 m), baja constructibilidad (1.4) y rasante estricta de 60°.",
+    sampleSiiRol: { comuna: "Ñuñoa", block: 3000, lot: 1 },
+    position3D: [0, 5.0],
+    footprint3D: [9.0, 3.2],
+    currentFloors: 2,
+    estimatedAppraisalUfM2: 68,
+    category: "residential",
+    cromaSearchHint: "zona Z-4 Ñuñoa barrio residencial baja altura",
+  },
+];
+
+export const ALL_ZONES: ZoneCatalogEntry[] = [
+  ...EL_GOLF_ZONES.map((z) => ({ ...z, quadrant: "las_condes" as QuadrantId })),
+  ...NUNOA_ZONES,
+];
+
+export function getZonesByQuadrant(quadrant: QuadrantId = "las_condes"): ZoneCatalogEntry[] {
+  return ALL_ZONES.filter((z) => z.quadrant === quadrant);
+}
+
 export const SEED_FEEDBACK: FeedbackEntry[] = [
   {
     id: "seed-1",
@@ -313,12 +457,32 @@ export const SEED_FEEDBACK: FeedbackEntry[] = [
     createdAt: "2026-12-05T16:45:00.000Z",
     isSeed: true,
   },
+  {
+    id: "seed-5",
+    zoneId: "nunoa_eje_irarrazaval",
+    role: "Residente",
+    priorities: ["Menor altura/sombra", "Movilidad peatonal", "Áreas verdes"],
+    comment:
+      "Ejemplo inicial: Respetar el tope de 15 pisos de la Modificación 18 sobre Irarrázaval y exigir mitigación vial en salidas de Metro Chile España.",
+    createdAt: "2026-12-05T18:20:00.000Z",
+    isSeed: true,
+  },
+  {
+    id: "seed-6",
+    zoneId: "nunoa_barrio_duble",
+    role: "Residente",
+    priorities: ["Menor altura/sombra", "Seguridad", "Áreas verdes"],
+    comment:
+      "Ejemplo inicial: Cuidar la escala de 3 pisos en Dublé Almeyda y Dr. Johow para mantener las calles arboladas sin torres invasivas.",
+    createdAt: "2026-12-05T19:05:00.000Z",
+    isSeed: true,
+  },
 ];
 
 export function findZoneByIdOrName(query?: string): ZoneCatalogEntry | undefined {
   if (!query) return undefined;
   const norm = query.trim().toLowerCase();
-  return EL_GOLF_ZONES.find(
+  return ALL_ZONES.find(
     (z) => z.id.toLowerCase() === norm || z.name.toLowerCase().includes(norm)
   );
 }

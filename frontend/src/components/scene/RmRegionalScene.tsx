@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Html } from "@react-three/drei";
+import { SceneLoader } from "./SceneLoader";
 import { ThreeEvent } from "@react-three/fiber";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -34,6 +35,7 @@ export function RmRegionalScene({
   onSelectCommune,
 }: RmRegionalSceneProps) {
   const [scene, setScene] = useState<THREE.Group | null>(null);
+  const [loadProgress, setLoadProgress] = useState<number | null>(null);
   const [hoveredCommune, setHoveredCommune] = useState<string | null>(null);
   const [boundsByCommune, setBoundsByCommune] = useState<Map<string, ZoneBounds>>(new Map());
   const baseMatRef = useRef<Map<THREE.Material, THREE.Color>>(new Map());
@@ -128,7 +130,11 @@ export function RmRegionalScene({
         setBoundsByCommune(bounds);
         setScene(root);
       },
-      undefined,
+      (evt) => {
+        if (!cancelled && evt.lengthComputable && evt.total > 0) {
+          setLoadProgress((evt.loaded / evt.total) * 100);
+        }
+      },
       () => {
         // Silent fallback if GLB fails
       }
@@ -190,11 +196,11 @@ export function RmRegionalScene({
 
   if (!scene) {
     return (
-      <Html center>
-        <div className="rounded-lg border border-stone-200 bg-white/95 px-4 py-2 text-xs text-stone-700 shadow-sm">
-          Cargando mapa de la Región Metropolitana...
-        </div>
-      </Html>
+      <SceneLoader
+        title="Región Metropolitana"
+        steps={["Descargando mapa regional", "Trazando 52 comunas", "Calculando relieve y escala"]}
+        progress={loadProgress}
+      />
     );
   }
 

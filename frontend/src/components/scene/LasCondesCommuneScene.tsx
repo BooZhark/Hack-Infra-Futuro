@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Html } from "@react-three/drei";
+import { SceneLoader } from "./SceneLoader";
 import { ThreeEvent, useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -42,6 +43,7 @@ export function LasCondesCommuneScene({
   onSelectOtherSector,
 }: LasCondesCommuneSceneProps) {
   const [scene, setScene] = useState<THREE.Group | null>(null);
+  const [loadProgress, setLoadProgress] = useState<number | null>(null);
   const [hoveredPad, setHoveredPad] = useState(false);
   const [hoveredStreet, setHoveredStreet] = useState<string | null>(null);
   const [elGolfBounds, setElGolfBounds] = useState<{
@@ -185,7 +187,11 @@ export function LasCondesCommuneScene({
 
         setScene(root);
       },
-      undefined,
+      (evt) => {
+        if (!cancelled && evt.lengthComputable && evt.total > 0) {
+          setLoadProgress((evt.loaded / evt.total) * 100);
+        }
+      },
       () => {
         // Silent fallback if GLB fails
       }
@@ -237,11 +243,11 @@ export function LasCondesCommuneScene({
 
   if (!scene) {
     return (
-      <Html center>
-        <div className="rounded-lg border border-stone-200 bg-white/95 px-4 py-2 text-xs text-stone-700 shadow-sm">
-          Cargando mapa comunal de Las Condes...
-        </div>
-      </Html>
+      <SceneLoader
+        title="Comuna de Las Condes"
+        steps={["Descargando mapa comunal", "Dibujando red vial", "Ubicando el cuadrante El Golf"]}
+        progress={loadProgress}
+      />
     );
   }
 

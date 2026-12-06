@@ -113,3 +113,45 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Scene loader */
+@keyframes trazo-loader-sweep {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+@keyframes trazo-loader-spin {
+  0% {
+    transform: rotateY(0deg);
+  }
+  100% {
+    transform: rotateY(360deg);
+  }
+}
+
+@keyframes trazo-loader-fade {
+  0% {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.trazo-loader-bar {
+  animation: trazo-loader-sweep 1.3s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+
+.trazo-loader-emblem {
+  animation: trazo-loader-spin 2.4s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+
+.trazo-loader-step {
+  animation: trazo-loader-fade 260ms cubic-bezier(0.23, 1, 0.32, 1);
+}

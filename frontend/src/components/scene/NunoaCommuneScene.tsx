@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Html } from "@react-three/drei";
+import { SceneLoader } from "./SceneLoader";
 import { ThreeEvent, useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -38,6 +39,7 @@ export function NunoaCommuneScene({
   onSelectOtherSector,
 }: NunoaCommuneSceneProps) {
   const [scene, setScene] = useState<THREE.Group | null>(null);
+  const [loadProgress, setLoadProgress] = useState<number | null>(null);
   const [hoveredPad, setHoveredPad] = useState(false);
   const [hoveredStreet, setHoveredStreet] = useState<string | null>(null);
   const [plazaCenter, setPlazaCenter] = useState<[number, number, number]>([3.1, 0.14, 0.4]);
@@ -162,7 +164,11 @@ export function NunoaCommuneScene({
 
         setScene(root);
       },
-      undefined,
+      (evt) => {
+        if (!cancelled && evt.lengthComputable && evt.total > 0) {
+          setLoadProgress((evt.loaded / evt.total) * 100);
+        }
+      },
       () => {
         // Silent fallback
       }
@@ -214,11 +220,11 @@ export function NunoaCommuneScene({
 
   if (!scene) {
     return (
-      <Html center>
-        <div className="rounded-lg border border-stone-200 bg-white/95 px-4 py-2 text-xs text-stone-700 shadow-sm">
-          Cargando mapa comunal de Ñuñoa...
-        </div>
-      </Html>
+      <SceneLoader
+        title="Comuna de Ñuñoa"
+        steps={["Descargando mapa comunal", "Dibujando red vial", "Ubicando Plaza Ñuñoa"]}
+        progress={loadProgress}
+      />
     );
   }
 

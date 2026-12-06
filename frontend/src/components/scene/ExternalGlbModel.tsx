@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ThreeEvent } from "@react-three/fiber";
 import { Html } from "@react-three/drei";
+import { SceneLoader } from "./SceneLoader";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import {
@@ -133,6 +134,7 @@ export function ExternalGlbModel({
   onGlbError,
 }: ExternalGlbModelProps) {
   const [scene, setScene] = useState<THREE.Group | null>(null);
+  const [loadProgress, setLoadProgress] = useState<number | null>(null);
   const [hoveredTargetId, setHoveredTargetId] = useState<string | null>(null);
   const [scaleFactor, setScaleFactor] = useState(0.05);
   const [objectBounds, setObjectBounds] = useState<Map<string, ZoneBounds>>(new Map());
@@ -199,6 +201,7 @@ export function ExternalGlbModel({
   useEffect(() => {
     let cancelled = false;
     setScene(null);
+    setLoadProgress(null);
     const loader = new GLTFLoader();
     originalMatState.current.clear();
 
@@ -433,7 +436,11 @@ export function ExternalGlbModel({
 
         setScene(root);
       },
-      undefined,
+      (evt) => {
+        if (!cancelled && evt.lengthComputable && evt.total > 0) {
+          setLoadProgress((evt.loaded / evt.total) * 100);
+        }
+      },
       (err) => {
         if (cancelled) return;
         const msg = err instanceof Error ? err.message : "No se pudo cargar el archivo .glb";
@@ -602,11 +609,11 @@ export function ExternalGlbModel({
 
   if (!scene) {
     return (
-      <Html center>
-        <div className="rounded-lg border border-stone-200 bg-white/95 px-4 py-2 text-xs text-stone-700 shadow-sm">
-          Cargando modelo 3D (.glb)...
-        </div>
-      </Html>
+      <SceneLoader
+        title="Preparando maqueta 3D"
+        steps={["Descargando modelo urbano", "Separando edificios y manzanas", "Midiendo alturas y huellas", "Vinculando zonas del PRC"]}
+        progress={loadProgress}
+      />
     );
   }
 

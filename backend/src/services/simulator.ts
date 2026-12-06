@@ -56,13 +56,12 @@ export function simulateProject(input: SimulationInput): SimulationOutput {
 
   const checks: SimulationCheck[] = [];
 
-  if (zone.id === "plaza_peru") {
+  if (zone.category === "park") {
     checks.push({
       label: "Protección Área Verde Comunal",
       passed: false,
       status: "violation",
-      detail:
-        "Plaza Perú está zonificada como AV-Parque (Bien Nacional de Uso Público). Se prohíbe edificación privada en altura.",
+      detail: `${zone.name} está zonificada como AV-Parque (Bien Nacional de Uso Público). Se prohíbe edificación privada en altura.`,
     });
 
     return {

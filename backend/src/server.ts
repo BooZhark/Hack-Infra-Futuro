@@ -1,7 +1,7 @@
 import express from "express";
 import cors from "cors";
 import { config, getIntegrationStatus } from "./config.js";
-import { EL_GOLF_ZONES, LandUseType } from "./data/elGolfCatalog.js";
+import { QuadrantId, LandUseType, getZonesByQuadrant } from "./data/elGolfCatalog.js";
 import {
   fetchSiiProperty,
   getCromaUsageStats,
@@ -10,9 +10,13 @@ import {
   searchSiiOficios,
 } from "./services/croma.js";
 import { simulateProject } from "./services/simulator.js";
-import { answerTerritorialQuestion, getLlmUsageStats } from "./services/llm.js";
+import {
+  answerTerritorialQuestion,
+  getLlmUsageStats,
+  optimizeSimulatedProject,
+} from "./services/llm.js";
 import { addFeedback, listFeedback } from "./services/feedbackStore.js";
-import { searchFirecrawl } from "./services/firecrawl.js";
+import { getFirecrawlUsageStats, searchFirecrawl } from "./services/firecrawl.js";
 import { synthesizeSpeech } from "./services/elevenlabs.js";
 
 const app = express();
@@ -29,18 +33,31 @@ app.get("/api/health", (_req, res) => {
     usage: {
       croma: getCromaUsageStats(),
       llm: getLlmUsageStats(),
+      firecrawl: getFirecrawlUsageStats(),
     },
   });
 });
 
-app.get("/api/zones", (_req, res) => {
-  res.json({
-    quadrant: {
+app.get("/api/zones", (req, res) => {
+  const qParam = req.query.quadrant === "nunoa" ? "nunoa" : "las_condes";
+  const quadrantMeta: Record<QuadrantId, { id: QuadrantId; name: string; centerLat: number; centerLon: number }> = {
+    las_condes: {
+      id: "las_condes",
       name: "Plaza Perú / El Golf, Las Condes",
       centerLat: -33.4147728,
       centerLon: -70.5984844,
     },
-    zones: EL_GOLF_ZONES,
+    nunoa: {
+      id: "nunoa",
+      name: "Plaza Ñuñoa / Av. Irarrázaval, Ñuñoa",
+      centerLat: -33.456079,
+      centerLon: -70.5937115,
+    },
+  };
+  res.json({
+    quadrant: quadrantMeta[qParam],
+    zones: getZonesByQuadrant(qParam),
+    availableQuadrants: Object.values(quadrantMeta),
   });
 });
 
@@ -114,6 +131,30 @@ app.post("/api/simulate", (req, res) => {
   });
 
   res.json({ ok: true, simulation });
+});
+
+app.post("/api/optimize", async (req, res) => {
+  const body = req.body as {
+    zoneId?: string;
+    floors?: number;
+    landUse?: LandUseType;
+    groundFloorCommerce?: boolean;
+    lotAreaM2?: number;
+    coveragePct?: number;
+  };
+  if (!body.zoneId) {
+    res.status(400).json({ ok: false, error: "zoneId es obligatorio." });
+    return;
+  }
+  const optimization = await optimizeSimulatedProject({
+    zoneId: body.zoneId,
+    floors: Number(body.floors ?? 12),
+    landUse: body.landUse || "mixto",
+    groundFloorCommerce: Boolean(body.groundFloorCommerce),
+    lotAreaM2: Number(body.lotAreaM2 ?? 1800),
+    coveragePct: Number(body.coveragePct ?? 50),
+  });
+  res.json({ ok: true, optimization });
 });
 
 app.post("/api/ask", async (req, res) => {

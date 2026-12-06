@@ -1,13 +1,23 @@
 import { config } from "../config.js";
-import { EL_GOLF_ZONES, ZoneCatalogEntry, findZoneByIdOrName } from "../data/elGolfCatalog.js";
+import {
+  ALL_ZONES,
+  EL_GOLF_ZONES,
+  LandUseType,
+  ZoneCatalogEntry,
+  findZoneByIdOrName,
+  getZonesByQuadrant,
+} from "../data/elGolfCatalog.js";
 import { searchContraloria, searchLeyChile } from "./croma.js";
+import { searchFirecrawl } from "./firecrawl.js";
+import { simulateProject } from "./simulator.js";
 
 export interface CromaSourceHit {
-  source: "Ley Chile" | "Contraloría";
+  source: "Ley Chile" | "Contraloría" | "Web Municipal";
   title: string;
   identifier?: string;
   date?: string;
   excerpt?: string;
+  url?: string;
 }
 
 export interface AskTerritorialInput {
@@ -124,8 +134,22 @@ function inferHighlightsFromQuestion(question: string, selectedZoneId?: string):
   const q = question.toLowerCase();
   const matched = new Set<string>();
 
+  if (q.includes("plaza ñuñoa") || q.includes("plaza nunoa") || q.includes("batuta")) {
+    matched.add("plaza_nunoa");
+    matched.add("nunoa_plaza_entorno");
+  }
+  if (q.includes("irarrazaval") || q.includes("irarrázaval") || q.includes("chile españa")) {
+    matched.add("nunoa_eje_irarrazaval");
+  }
+  if (q.includes("duble") || q.includes("dublé") || q.includes("johow") || q.includes("z-4")) {
+    matched.add("nunoa_barrio_duble");
+  }
   if (q.includes("plaza") || q.includes("verde") || q.includes("parque") || q.includes("sombra")) {
-    matched.add("plaza_peru");
+    if (selectedZoneId?.startsWith("nunoa") || selectedZoneId === "plaza_nunoa") {
+      matched.add("plaza_nunoa");
+    } else {
+      matched.add("plaza_peru");
+    }
   }
   if (q.includes("isidora") || q.includes("gastron") || q.includes("restaur") || q.includes("antejard")) {
     matched.add("manzana_isidora_norte");
@@ -183,16 +207,36 @@ export async function answerTerritorialQuestion(
   }
 
   const searchTerms = buildSearchTerms(input.question, zone);
+  const qLowerForWeb = input.question.toLowerCase();
+  const shouldUseFirecrawl =
+    Boolean(config.firecrawlApiKey) &&
+    /ordenanza|modificaci|obra|tramit|trámit|municipal|proyecto|noticias|prc/.test(qLowerForWeb);
 
-  // Query Croma in parallel when configured
-  const [leyRes, cgrRes] = await Promise.all([
+  const communeName = zone?.quadrant === "nunoa" ? "Ñuñoa" : "Las Condes";
+  const firecrawlQuery = `${input.question.trim()} ${communeName} Plan Regulador`.slice(0, 120);
+
+  // Query Croma (and Firecrawl selectively for ordinance/municipal questions) in parallel
+  const [leyRes, cgrRes, fcRes] = await Promise.all([
     searchLeyChile(searchTerms),
     searchContraloria(searchTerms),
+    shouldUseFirecrawl ? searchFirecrawl(firecrawlQuery) : Promise.resolve(null),
   ]);
+
+  const webHits: CromaSourceHit[] =
+    fcRes && fcRes.ok && Array.isArray(fcRes.items)
+      ? fcRes.items.slice(0, 2).map((item) => ({
+          source: "Web Municipal",
+          title: item.title,
+          identifier: item.domain,
+          excerpt: item.description,
+          url: item.url,
+        }))
+      : [];
 
   const sources: CromaSourceHit[] = [
     ...(leyRes.ok ? extractCromaHits(leyRes.data, "Ley Chile") : []),
     ...(cgrRes.ok ? extractCromaHits(cgrRes.data, "Contraloría") : []),
+    ...webHits,
   ];
   const cromaLiveUsed = Boolean(leyRes.ok || cgrRes.ok);
 
@@ -201,7 +245,8 @@ export async function answerTerritorialQuestion(
   // If external LLM is configured, delegate synthesis with compact token budget
   if (config.llmApiKey && config.llmBaseUrl) {
     try {
-      const compactCatalog = EL_GOLF_ZONES.map((z) => ({
+      const scopedZones = zone?.quadrant ? getZonesByQuadrant(zone.quadrant) : ALL_ZONES;
+      const compactCatalog = scopedZones.map((z) => ({
         id: z.id,
         name: z.name,
         prc: z.prcZone.split(" ")[0],
@@ -214,11 +259,11 @@ export async function answerTerritorialQuestion(
         comInc: z.commerceIncentiveFloor,
       }));
 
-      const meaningfulMeshes = (input.availableMeshNames || EL_GOLF_ZONES.map((z) => z.id))
+      const meaningfulMeshes = (input.availableMeshNames || scopedZones.map((z) => z.id))
         .filter((name) => !/^element\.\d+$/i.test(name) && !/^objeto_\d+$/i.test(name))
         .slice(0, 28);
 
-      const compactSources = sources.slice(0, 4).map((s) => ({
+      const compactSources = sources.slice(0, 5).map((s) => ({
         src: s.source,
         title: s.title.slice(0, 80),
         id: s.identifier,
@@ -356,4 +401,170 @@ export async function answerTerritorialQuestion(
     value: fallbackRes,
   });
   return fallbackRes;
+}
+
+export interface OptimizeProjectInput {
+  zoneId: string;
+  floors: number;
+  landUse: LandUseType;
+  groundFloorCommerce: boolean;
+  lotAreaM2: number;
+  coveragePct: number;
+}
+
+export interface OptimizeProjectResult {
+  recommendedZoneId: string;
+  recommendedFloors: number;
+  recommendedCoveragePct: number;
+  recommendedLandUse: LandUseType;
+  recommendedGroundFloorCommerce: boolean;
+  explanation: string;
+  mode: "llm" | "deterministic";
+  cached?: boolean;
+}
+
+const optimizeCache = new Map<string, { expiresAt: number; value: OptimizeProjectResult }>();
+
+export async function optimizeSimulatedProject(
+  input: OptimizeProjectInput
+): Promise<OptimizeProjectResult> {
+  const optKey = JSON.stringify(input);
+  const hit = optimizeCache.get(optKey);
+  if (hit && hit.expiresAt > Date.now()) {
+    return { ...hit.value, cached: true };
+  }
+
+  const rawZone = findZoneByIdOrName(input.zoneId) || EL_GOLF_ZONES[1];
+  const fallbackQuadrantZone =
+    rawZone.quadrant === "nunoa" ? "nunoa_eje_irarrazaval" : "manzana_isidora_norte";
+  const targetZone =
+    rawZone.category === "park"
+      ? ALL_ZONES.find((z) => z.id === fallbackQuadrantZone) || EL_GOLF_ZONES[1]
+      : rawZone;
+
+  const recommendedGroundFloorCommerce = targetZone.commerceIncentiveFloor
+    ? true
+    : input.groundFloorCommerce;
+  const recommendedLandUse: LandUseType = targetZone.allowedUses.includes(input.landUse)
+    ? input.landUse
+    : targetZone.allowedUses[0] || "mixto";
+
+  const maxOccPct = Math.max(20, Math.floor((targetZone.occupancyMax * 100) / 5) * 5);
+  let recommendedCoveragePct = Math.min(input.coveragePct, maxOccPct);
+  const maxIncentiveFloors =
+    targetZone.maxFloors + (recommendedGroundFloorCommerce && targetZone.commerceIncentiveFloor ? 1 : 0);
+  const maxByHeight = Math.floor(
+    (targetZone.maxHeightM + (recommendedGroundFloorCommerce && targetZone.commerceIncentiveFloor ? 4 : 0)) /
+      3.5
+  );
+  let recommendedFloors = Math.max(
+    1,
+    Math.min(input.floors, maxIncentiveFloors - 1, maxByHeight)
+  );
+
+  // Iterate downwards safely until simulateProject confirms 100% compliant
+  for (let guard = 0; guard < 30; guard++) {
+    const sim = simulateProject({
+      zoneId: targetZone.id,
+      floors: recommendedFloors,
+      landUse: recommendedLandUse,
+      groundFloorCommerce: recommendedGroundFloorCommerce,
+      lotAreaM2: input.lotAreaM2,
+      coveragePct: recommendedCoveragePct,
+    });
+    if (sim.status === "compliant") break;
+    if (recommendedFloors > 2) {
+      recommendedFloors -= 1;
+    } else if (recommendedCoveragePct > 25) {
+      recommendedCoveragePct -= 5;
+    } else {
+      break;
+    }
+  }
+
+  let explanation =
+    rawZone.category === "park"
+      ? `${rawZone.name} es Área Verde protegida (AV-Parque) sin edificación privada. La solución traslada el proyecto a ${targetZone.name} con ${recommendedFloors} pisos y ${recommendedCoveragePct}% de ocupación para cumplir íntegramente el PRC.`
+      : `Ajustando a ${recommendedFloors} pisos y ${recommendedCoveragePct}% de ocupación en ${targetZone.name} (${targetZone.prcZone.split(" ")[0]})${
+          recommendedGroundFloorCommerce && targetZone.commerceIncentiveFloor
+            ? " con placa comercial activa (+1 piso de incentivo)"
+            : ""
+        }, el proyecto cumple constructibilidad, altura y rasante ante la DOM.`;
+  let mode: "llm" | "deterministic" = "deterministic";
+
+  if (config.llmApiKey && config.llmBaseUrl) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      try {
+        llmStats.liveCalls += 1;
+        const res = await fetch(`${config.llmBaseUrl}/chat/completions`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${config.llmApiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model: config.llmModel,
+            temperature: 0.2,
+            max_tokens: 180,
+            messages: [
+              {
+                role: "system",
+                content:
+                  "Eres arquitecto revisor DOM en Las Condes. Explica en 2 frases claras (máx 55 palabras, español) por qué este ajuste resuelve el rechazo del PRC.",
+              },
+              {
+                role: "user",
+                content: JSON.stringify({
+                  zona: targetZone.name,
+                  prc: targetZone.prcZone,
+                  propuesto: { pisos: input.floors, ocupacion: input.coveragePct, uso: input.landUse },
+                  optimo: {
+                    zona: targetZone.name,
+                    pisos: recommendedFloors,
+                    ocupacion: recommendedCoveragePct,
+                    uso: recommendedLandUse,
+                    placaComercial: recommendedGroundFloorCommerce,
+                  },
+                }),
+              },
+            ],
+          }),
+          signal: controller.signal,
+        });
+        if (res.ok) {
+          const j = (await res.json()) as {
+            usage?: { total_tokens?: number };
+            choices?: Array<{ message?: { content?: string } }>;
+          };
+          if (typeof j.usage?.total_tokens === "number") {
+            llmStats.totalTokens += j.usage.total_tokens;
+          }
+          const txt = j.choices?.[0]?.message?.content?.trim();
+          if (txt) {
+            explanation = txt;
+            mode = "llm";
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      // keep deterministic explanation
+    }
+  }
+
+  const out: OptimizeProjectResult = {
+    recommendedZoneId: targetZone.id,
+    recommendedFloors,
+    recommendedCoveragePct,
+    recommendedLandUse,
+    recommendedGroundFloorCommerce,
+    explanation,
+    mode,
+    cached: false,
+  };
+  optimizeCache.set(optKey, { expiresAt: Date.now() + LLM_CACHE_TTL_MS, value: out });
+  return out;
 }

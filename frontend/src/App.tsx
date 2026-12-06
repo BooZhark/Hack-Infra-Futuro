@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Box,
   Compass,
-  Layers,
+  MessagesSquare,
+  Pause,
+  Play,
   RotateCcw,
-  Sliders,
-  Sparkles,
+  Search,
+  SlidersHorizontal,
+  Sun,
   Upload,
   Users,
+  X,
 } from "lucide-react";
 import { CityScene } from "./components/CityScene";
 import { ExplorePanel } from "./components/ExplorePanel";
@@ -19,17 +22,19 @@ import {
   InspectorTab,
   IntegrationStatus,
   LayerType,
+  QuadrantId,
   SelectedBuildingInfo,
   SelectionMode,
   SimulationPreviewState,
   ZoneCatalogEntry,
 } from "./types";
+import { isParkId } from "./utils/glbProcessor";
 
-const LAYERS: Array<{ id: LayerType; label: string }> = [
-  { id: "prc", label: "Normativa PRC" },
-  { id: "landuse", label: "Uso de Suelo" },
-  { id: "appraisal", label: "Avalúo SII" },
-  { id: "participation", label: "Participación" },
+const LAYERS: Array<{ id: LayerType; label: string; dotClass: string }> = [
+  { id: "prc", label: "Normativa PRC", dotClass: "bg-[#C2593F]" },
+  { id: "landuse", label: "Uso de Suelo", dotClass: "bg-blue-500" },
+  { id: "appraisal", label: "Avalúo SII", dotClass: "bg-amber-500" },
+  { id: "participation", label: "Participación", dotClass: "bg-[#D97757]" },
 ];
 
 export function App() {
@@ -40,11 +45,17 @@ export function App() {
     firecrawl: false,
     elevenlabs: false,
   });
+  const [quadrantId, setQuadrantId] = useState<QuadrantId>("las_condes");
   const [selectedZoneId, setSelectedZoneId] = useState("manzana_isidora_norte");
   const [selectedMeshName, setSelectedMeshName] = useState<string | null>(null);
   const [selectedBuilding, setSelectedBuilding] = useState<SelectedBuildingInfo | null>(null);
   const [selectionMode, setSelectionMode] = useState<SelectionMode>("building");
   const [availableMeshNames, setAvailableMeshNames] = useState<string[]>([]);
+  const [buildingCatalog, setBuildingCatalog] = useState<SelectedBuildingInfo[]>([]);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sunHour, setSunHour] = useState(13);
+  const [sunPlaying, setSunPlaying] = useState(false);
+  const [flyRequest, setFlyRequest] = useState<{ targetId: string; nonce: number } | null>(null);
   const [highlightedIds, setHighlightedIds] = useState<string[]>([]);
   const [activeLayer, setActiveLayer] = useState<LayerType>("prc");
   const [activeTab, setActiveTab] = useState<InspectorTab>("explore");
@@ -84,10 +95,38 @@ export function App() {
         const len = Number(res.headers.get("content-length") || "0");
         if (res.ok && len > 0) {
           setGlbUrl("/ciudad.glb");
-          setGlbLabel("ciudad.glb (Seba)");
+          setGlbLabel("ciudad.glb (El Golf)");
         }
       })
       .catch(() => {});
+  }, []);
+
+  const switchQuadrant = useCallback(async (nextQuadrant: QuadrantId) => {
+    setQuadrantId(nextQuadrant);
+    setSelectedMeshName(null);
+    setSelectedBuilding(null);
+    setHighlightedIds([]);
+    setSearchQuery("");
+    setSimulationPreview(null);
+    setGlbNotice(null);
+
+    try {
+      const res = await fetch(`/api/zones?quadrant=${nextQuadrant}`);
+      const data = await res.json();
+      if (Array.isArray(data?.zones) && data.zones.length > 0) {
+        setZones(data.zones);
+        const defaultZone =
+          data.zones.find((z: ZoneCatalogEntry) => !isParkId(z.id)) || data.zones[0];
+        setSelectedZoneId(defaultZone.id);
+      }
+    } catch {
+      // keep current zones if offline
+    }
+
+    const nextGlb = nextQuadrant === "nunoa" ? "/nunoa.glb" : "/ciudad.glb";
+    const nextLabel = nextQuadrant === "nunoa" ? "nunoa.glb (Ñuñoa)" : "ciudad.glb (El Golf)";
+    setGlbUrl(nextGlb);
+    setGlbLabel(nextLabel);
   }, []);
 
   const selectedZone =
@@ -137,6 +176,56 @@ export function App() {
     }
   }, []);
 
+  useEffect(() => {
+    if (!sunPlaying) return;
+    const timer = setInterval(() => {
+      setSunHour((prev) => {
+        const next = prev + 0.15;
+        return next > 19 ? 8 : Number(next.toFixed(2));
+      });
+    }, 80);
+    return () => clearInterval(timer);
+  }, [sunPlaying]);
+
+  const handleCatalogBuilt = useCallback((items: SelectedBuildingInfo[]) => {
+    setBuildingCatalog(items);
+  }, []);
+
+  const searchMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return buildingCatalog
+      .filter((b) => b.displayName.toLowerCase().includes(q))
+      .slice(0, 7);
+  }, [searchQuery, buildingCatalog]);
+
+  const maxBuildingHeightM = useMemo(() => {
+    if (buildingCatalog.length === 0) return 118;
+    return Math.round(Math.max(...buildingCatalog.map((b) => b.realHeightM)));
+  }, [buildingCatalog]);
+
+  const activeIntegrationsCount = useMemo(() => {
+    return [integrations.croma, integrations.llm, integrations.firecrawl, integrations.elevenlabs].filter(
+      Boolean
+    ).length;
+  }, [integrations]);
+
+  const integrationsTooltip = useMemo(() => {
+    const status = (label: string, ok: boolean) => `${label}: ${ok ? "Conectado" : "Sin configurar"}`;
+    return [
+      status("Croma API", integrations.croma),
+      status("Mistral LLM", integrations.llm),
+      status("Firecrawl", integrations.firecrawl),
+      status("Voz (TTS)", integrations.elevenlabs),
+    ].join(" · ");
+  }, [integrations]);
+
+  const formatSunHour = (hourVal: number) => {
+    const h = Math.floor(hourVal);
+    const m = Math.round((hourVal - h) * 60);
+    return `${String(h).padStart(2, "0")}:${String(m === 60 ? 0 : m).padStart(2, "0")}`;
+  };
+
   const handleMeshesDiscovered = useCallback((names: string[]) => {
     setAvailableMeshNames(names);
   }, []);
@@ -169,90 +258,120 @@ export function App() {
   };
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-zinc-950 text-zinc-100">
-      {/* Top Navigation & Controls */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-zinc-950/95 px-4 py-2.5">
-        <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-violet-600/20 text-violet-400 ring-1 ring-violet-500/40">
-            <Box className="h-4 w-4" />
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#F6F5F1] text-stone-900">
+      {/* Top Architectural Toolbar */}
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-stone-200/80 bg-white px-4 py-2">
+        <div className="flex items-center gap-2.5">
+          <div
+            aria-hidden="true"
+            className="flex h-7 w-7 items-center justify-center rounded-md border border-stone-200/80 bg-[#FAF8F5] text-[#C2593F]"
+          >
+            {/* Geometric Isometric Building Emblem */}
+            <svg viewBox="0 0 24 24" fill="none" className="h-3.5 w-3.5">
+              <path
+                d="M12 3L4 7.5V16.5L12 21L20 16.5V7.5L12 3Z"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M12 12L20 7.5M12 12V21M12 12L4 7.5"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinejoin="round"
+              />
+            </svg>
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-semibold tracking-tight text-white">URBE 3D</h1>
-              <span className="rounded bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] text-violet-300">
-                Track 01 · CChC
-              </span>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-[13px] font-semibold tracking-tight text-stone-900">URBE 3D</h1>
+            <div className="flex items-center gap-0.5 rounded-lg bg-stone-100/90 p-0.5">
+              {(
+                [
+                  { id: "las_condes", label: "Las Condes · El Golf" },
+                  { id: "nunoa", label: "Ñuñoa · Plaza Ñuñoa" },
+                ] as const
+              ).map((q) => (
+                <button
+                  key={q.id}
+                  type="button"
+                  onClick={() => {
+                    if (q.id !== quadrantId) switchQuadrant(q.id);
+                  }}
+                  className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-[color,background-color] duration-150 ${
+                    quadrantId === q.id
+                      ? "bg-white text-stone-900 shadow-[0_1px_2px_rgba(28,25,23,0.06)]"
+                      : "text-stone-500 hover:text-stone-900"
+                  }`}
+                >
+                  {q.label}
+                </button>
+              ))}
             </div>
-            <p className="text-[11px] text-zinc-400">
-              Copiloto Territorial · Plaza Perú / El Golf, Las Condes
-            </p>
           </div>
         </div>
 
         {/* Layer Switcher */}
-        <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-zinc-900/80 p-1">
-          <Layers className="ml-1.5 mr-1 h-3.5 w-3.5 text-zinc-400" />
-          {LAYERS.map((layer) => (
-            <button
-              key={layer.id}
-              type="button"
-              onClick={() => setActiveLayer(layer.id)}
-              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                activeLayer === layer.id
-                  ? "bg-violet-600 text-white shadow"
-                  : "text-zinc-400 hover:text-zinc-200"
-              }`}
-            >
-              {layer.label}
-            </button>
-          ))}
+        <div className="flex items-center gap-0.5 rounded-lg bg-stone-100/90 p-0.5">
+          {LAYERS.map((layer) => {
+            const active = activeLayer === layer.id;
+            return (
+              <button
+                key={layer.id}
+                type="button"
+                onClick={() => setActiveLayer(layer.id)}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition-[color,background-color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C2593F]/35 active:scale-[0.98] ${
+                  active
+                    ? "bg-white text-stone-900 shadow-[0_1px_2px_rgba(28,25,23,0.06)]"
+                    : "text-stone-500 hover:text-stone-900"
+                }`}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${layer.dotClass}`} />
+                <span>{layer.label}</span>
+              </button>
+            );
+          })}
         </div>
 
-        {/* Selection Mode Toggle: Por Edificio vs Por Manzana */}
-        <div className="flex items-center gap-0.5 rounded-xl border border-white/10 bg-zinc-900/80 p-1">
-          {(
-            [
-              { id: "building", label: "Edificio" },
-              { id: "block", label: "Manzana" },
-            ] as const
-          ).map((mode) => (
-            <button
-              key={mode.id}
-              type="button"
-              onClick={() => {
-                setSelectionMode(mode.id);
-                setSelectedMeshName(null);
-                setSelectedBuilding(null);
-              }}
-              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                selectionMode === mode.id
-                  ? "bg-zinc-700 text-white shadow-sm"
-                  : "text-zinc-400 hover:text-zinc-200"
-              }`}
-            >
-              {mode.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Integration Pills & Blender GLB Upload */}
+        {/* Selection Mode + Integrations + GLB */}
         <div className="flex items-center gap-2">
-          <div className="hidden items-center gap-1.5 rounded-lg border border-white/10 bg-zinc-900/60 px-2.5 py-1 text-[10px] xl:flex">
-            {[
-              { key: "croma", label: "Croma", ok: integrations.croma },
-              { key: "llm", label: "LLM", ok: integrations.llm },
-              { key: "firecrawl", label: "Firecrawl", ok: integrations.firecrawl },
-              { key: "elevenlabs", label: "Voz", ok: integrations.elevenlabs },
-            ].map((item) => (
-              <span key={item.key} className="flex items-center gap-1 text-zinc-300">
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    item.ok ? "bg-emerald-400" : "bg-zinc-600"
-                  }`}
-                />
-                {item.label}
-              </span>
+          <div className="flex items-center gap-0.5 rounded-lg bg-stone-100/90 p-0.5">
+            {(
+              [
+                { id: "building", label: "Edificio" },
+                { id: "block", label: "Manzana" },
+                { id: "lot", label: "Terreno" },
+              ] as const
+            ).map((mode) => (
+              <button
+                key={mode.id}
+                type="button"
+                onClick={() => {
+                  setSelectionMode(mode.id);
+                  setSelectedMeshName(null);
+                  setSelectedBuilding(null);
+                  document.body.style.cursor = "auto";
+                }}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-[color,background-color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C2593F]/35 active:scale-[0.98] ${
+                  selectionMode === mode.id
+                    ? "bg-white text-stone-900 shadow-[0_1px_2px_rgba(28,25,23,0.06)]"
+                    : "text-stone-500 hover:text-stone-900"
+                }`}
+              >
+                {mode.label}
+              </button>
             ))}
+          </div>
+
+          <div
+            title={integrationsTooltip}
+            className="hidden items-center gap-1.5 px-1.5 font-mono text-[10px] text-stone-500 xl:flex"
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                activeIntegrationsCount > 0 ? "bg-emerald-500" : "bg-stone-300"
+              }`}
+            />
+            <span className="tabular-nums">API {activeIntegrationsCount}/4</span>
           </div>
 
           <input
@@ -265,33 +384,35 @@ export function App() {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-500/15 px-3 py-1.5 text-xs font-medium text-violet-200 transition hover:bg-violet-500/25"
+            className="inline-flex items-center gap-1.5 rounded-md border border-stone-200/90 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-600 transition-[color,background-color,border-color,transform] duration-150 hover:border-stone-300 hover:bg-stone-50 hover:text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C2593F]/35 active:scale-[0.98]"
           >
-            <Upload className="h-3.5 w-3.5" />
-            {glbLabel ? `GLB: ${glbLabel}` : "Cargar .glb de Blender"}
+            <Upload className="h-3 w-3 text-stone-400" />
+            <span className="max-w-[120px] truncate">
+              {glbLabel ? glbLabel : ".glb"}
+            </span>
           </button>
 
           {glbUrl && (
             <button
               type="button"
               onClick={handleResetToProcedural}
-              title="Volver a maqueta El Golf interactiva"
-              className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800"
+              title="Volver a maqueta El Golf base"
+              aria-label="Volver a maqueta El Golf base"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-stone-200/90 bg-white text-stone-500 transition-[color,background-color,border-color,transform] duration-150 hover:border-stone-300 hover:bg-stone-50 hover:text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C2593F]/35 active:scale-[0.97]"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Maqueta base
+              <RotateCcw className="h-3 w-3" />
             </button>
           )}
         </div>
       </header>
 
       {glbNotice && (
-        <div className="flex items-center justify-between border-b border-red-500/30 bg-red-950/50 px-4 py-1.5 text-xs text-red-200">
+        <div className="flex items-center justify-between border-b border-red-200 bg-red-50 px-4 py-1.5 text-xs text-red-800">
           <span>Error cargando .glb: {glbNotice}</span>
           <button
             type="button"
             onClick={handleResetToProcedural}
-            className="underline hover:text-white"
+            className="font-medium underline hover:text-red-950"
           >
             Volver a maqueta base
           </button>
@@ -312,19 +433,143 @@ export function App() {
             feedbackItems={feedbackItems}
             simulationPreview={activeTab === "simulator" ? simulationPreview : null}
             glbUrl={glbUrl}
+            sunHour={sunHour}
+            flyRequest={flyRequest}
             onSelectZone={handleSelectZone}
             onMeshesDiscovered={handleMeshesDiscovered}
+            onCatalogBuilt={handleCatalogBuilt}
             onGlbError={handleGlbError}
           />
+
+          {/* Top-left 3D Search Bar + Silent Quadrant Summary */}
+          <div className="pointer-events-none absolute left-4 top-4 z-10 flex w-64 flex-col gap-1.5 sm:w-72">
+            <div className="pointer-events-auto relative">
+              <div className="flex items-center gap-2 rounded-lg border border-stone-200/75 bg-white/85 px-2.5 py-1.5 shadow-[0_1px_3px_rgba(28,25,23,0.05)] backdrop-blur-md">
+                <Search className="h-3.5 w-3.5 shrink-0 text-stone-400" />
+                <input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Buscar edificio o hito..."
+                  className="w-full bg-transparent text-xs text-stone-900 placeholder-stone-400 outline-none"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    aria-label="Limpiar búsqueda"
+                    className="text-stone-400 transition-colors hover:text-stone-700"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {searchMatches.length > 0 && (
+                <div className="mt-1.5 max-h-56 overflow-y-auto rounded-lg border border-stone-200/80 bg-white/95 p-1 shadow-md backdrop-blur-md">
+                  {searchMatches.map((b) => (
+                    <button
+                      key={b.buildingId}
+                      type="button"
+                      onClick={() => {
+                        const targetZone = b.parentZoneId || selectedZone.id;
+                        const targetId =
+                          selectionMode === "block" && b.parentZoneId
+                            ? b.parentZoneId
+                            : b.buildingId;
+                        handleSelectZone(targetZone, targetId, b);
+                        setFlyRequest({ targetId, nonce: Date.now() });
+                        setSearchQuery("");
+                      }}
+                      className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs transition-colors duration-150 hover:bg-[#F6F5F1]"
+                    >
+                      <span className="truncate font-medium text-stone-900">
+                        {b.displayName}
+                      </span>
+                      <span className="ml-2 shrink-0 font-mono text-[10px] tabular-nums text-[#C2593F]">
+                        {isParkId(b.buildingId)
+                          ? "Parque"
+                          : `${b.realHeightM}m · ${b.estimatedFloors}P`}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {searchMatches.length === 0 && (
+              <div className="px-1 font-mono text-[10px] tabular-nums text-stone-500/90">
+                {buildingCatalog.length || 88} volúmenes · Máx. {maxBuildingHeightM}m
+              </div>
+            )}
+          </div>
+
+          {/* Top-center Terreno helper pill */}
+          {selectionMode === "lot" && (
+            <div className="pointer-events-none absolute inset-x-0 top-14 z-10 flex justify-center px-4 md:top-4">
+              <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-emerald-200 bg-white/92 px-3 py-1.5 text-[11px] text-stone-700 shadow-[0_1px_3px_rgba(28,25,23,0.06)] backdrop-blur-md">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                <span>
+                  Haz clic en el mapa para marcar un terreno vacío y simular qué cabe aquí
+                </span>
+                {selectedBuilding?.isVacantLot && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedMeshName(null);
+                      setSelectedBuilding(null);
+                    }}
+                    className="ml-1 rounded border border-stone-200 bg-stone-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-stone-600 transition-colors hover:bg-stone-100 hover:text-stone-900"
+                  >
+                    Limpiar
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Top-right Solar Shadow Simulator Control */}
+          <div className="pointer-events-none absolute right-4 top-4 z-10 hidden md:block">
+            <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-stone-200/75 bg-white/85 px-2.5 py-1.5 shadow-[0_1px_3px_rgba(28,25,23,0.05)] backdrop-blur-md">
+              <Sun className="h-3.5 w-3.5 text-amber-600" />
+              <span className="w-10 font-mono text-[11px] font-medium tabular-nums text-stone-700">
+                {formatSunHour(sunHour)}
+              </span>
+              <input
+                type="range"
+                min={8}
+                max={19}
+                step={0.25}
+                value={sunHour}
+                onChange={(e) => {
+                  setSunPlaying(false);
+                  setSunHour(Number(e.target.value));
+                }}
+                aria-label="Hora solar para sombreado"
+                className="urbe-slider-solar w-20"
+              />
+              <button
+                type="button"
+                onClick={() => setSunPlaying((p) => !p)}
+                title={sunPlaying ? "Pausar recorrido solar" : "Simular recorrido solar"}
+                aria-label={sunPlaying ? "Pausar recorrido solar" : "Simular recorrido solar"}
+                className="flex h-6 w-6 items-center justify-center rounded border border-stone-200/80 bg-white/80 text-stone-600 transition-[color,border-color,transform] duration-150 hover:border-amber-400 hover:text-amber-700 active:scale-[0.95]"
+              >
+                {sunPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+              </button>
+            </div>
+          </div>
         </section>
 
-        <aside className="flex h-[50vh] w-full shrink-0 flex-col border-t border-white/10 bg-zinc-950/95 lg:h-full lg:w-[410px] lg:border-l lg:border-t-0">
-          {/* Inspector Tabs */}
-          <div className="grid shrink-0 grid-cols-4 border-b border-white/10 bg-zinc-900/50 p-1">
+        <aside className="flex h-[50vh] w-full shrink-0 flex-col border-t border-stone-200/80 bg-white lg:h-full lg:w-[400px] lg:border-l lg:border-t-0 xl:w-[420px]">
+          {/* Inspector Underline Tabs */}
+          <nav
+            aria-label="Secciones del inspector"
+            className="grid shrink-0 grid-cols-4 border-b border-stone-200/80 bg-white px-2"
+          >
             {[
               { id: "explore" as InspectorTab, label: "Explorar", icon: Compass },
-              { id: "simulator" as InspectorTab, label: "Simular", icon: Sliders },
-              { id: "copilot" as InspectorTab, label: "Copiloto", icon: Sparkles },
+              { id: "simulator" as InspectorTab, label: "Simular", icon: SlidersHorizontal },
+              { id: "copilot" as InspectorTab, label: "Copiloto", icon: MessagesSquare },
               { id: "participation" as InspectorTab, label: "Vecinos", icon: Users },
             ].map((tab) => {
               const Icon = tab.icon;
@@ -339,20 +584,25 @@ export function App() {
                       setSimulationPreview(null);
                     }
                   }}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition ${
+                  className={`relative flex items-center justify-center gap-1.5 py-2.5 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#C2593F]/35 ${
                     active
-                      ? "bg-zinc-800 text-white shadow-sm"
-                      : "text-zinc-400 hover:text-zinc-200"
+                      ? "text-stone-900"
+                      : "text-stone-400 hover:text-stone-700"
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5 text-violet-400" />
+                  <Icon
+                    className={`h-3.5 w-3.5 ${active ? "text-[#C2593F]" : "text-stone-400"}`}
+                  />
                   <span>{tab.label}</span>
+                  {active && (
+                    <span className="absolute inset-x-3 bottom-0 h-[1.5px] rounded-full bg-[#C2593F]" />
+                  )}
                 </button>
               );
             })}
-          </div>
+          </nav>
 
-          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
             {activeTab === "explore" && (
               <ExplorePanel
                 zones={zones}
@@ -361,13 +611,17 @@ export function App() {
                 selectedBuilding={selectedBuilding}
                 availableMeshNames={availableMeshNames}
                 cromaConfigured={integrations.croma}
+                firecrawlConfigured={integrations.firecrawl}
+                feedbackItems={feedbackItems}
                 onSelectZone={(id) => handleSelectZone(id)}
+                onSimulateHere={() => setActiveTab("simulator")}
               />
             )}
             {activeTab === "simulator" && (
               <SimulatorPanel
                 selectedZone={selectedZone}
                 selectedBuilding={selectedBuilding}
+                onSelectZone={(id) => handleSelectZone(id)}
                 onSimulationUpdate={handleSimulationUpdate}
               />
             )}

@@ -1,7 +1,8 @@
 export type LayerType = "prc" | "landuse" | "appraisal" | "participation";
 export type InspectorTab = "explore" | "simulator" | "copilot" | "participation";
 export type LandUseType = "oficinas" | "residencial" | "comercio" | "mixto" | "area_verde";
-export type SelectionMode = "building" | "block";
+export type SelectionMode = "building" | "block" | "lot";
+export type QuadrantId = "las_condes" | "nunoa";
 
 export interface SelectedBuildingInfo {
   buildingId: string;
@@ -10,6 +11,8 @@ export interface SelectedBuildingInfo {
   realHeightM: number;
   estimatedFloors: number;
   footprintM2: number;
+  isVacantLot?: boolean;
+  lotPosition3D?: [number, number];
 }
 
 export interface IntegrationStatus {
@@ -21,6 +24,7 @@ export interface IntegrationStatus {
 
 export interface ZoneCatalogEntry {
   id: string;
+  quadrant?: QuadrantId;
   name: string;
   streets: string;
   prcZone: string;
@@ -85,11 +89,12 @@ export interface SimulationPreviewState {
 }
 
 export interface CromaSourceHit {
-  source: "Ley Chile" | "Contraloría";
+  source: "Ley Chile" | "Contraloría" | "Web Municipal";
   title: string;
   identifier?: string;
   date?: string;
   excerpt?: string;
+  url?: string;
 }
 
 export interface CopilotMessage {

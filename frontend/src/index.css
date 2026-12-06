@@ -2,16 +2,92 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
 @layer base {
   html,
   body,
   #root {
     height: 100%;
     overflow: hidden;
+    background-color: #f6f5f1;
+    color: #1c1917;
   }
 }
 
-/* Custom thin dark scrollbars for inspector panels */
+/* Custom warm architectural range sliders */
+.urbe-slider,
+.urbe-slider-solar {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(120, 113, 108, 0.22);
+  outline: none;
+  cursor: pointer;
+}
+
+.urbe-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid #c2593f;
+  box-shadow: 0 1px 3px rgba(28, 25, 23, 0.2);
+  transition: transform 150ms var(--ease-out), border-color 150ms var(--ease-out);
+}
+
+.urbe-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+  border-color: #a84931;
+}
+
+.urbe-slider::-webkit-slider-thumb:active {
+  transform: scale(0.95);
+}
+
+.urbe-slider::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid #c2593f;
+  box-shadow: 0 1px 3px rgba(28, 25, 23, 0.2);
+  transition: transform 150ms var(--ease-out), border-color 150ms var(--ease-out);
+}
+
+.urbe-slider-solar::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid #d97706;
+  box-shadow: 0 1px 3px rgba(28, 25, 23, 0.2);
+  transition: transform 150ms var(--ease-out), border-color 150ms var(--ease-out);
+}
+
+.urbe-slider-solar::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+  border-color: #b45309;
+}
+
+.urbe-slider-solar::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid #d97706;
+  box-shadow: 0 1px 3px rgba(28, 25, 23, 0.2);
+  transition: transform 150ms var(--ease-out), border-color 150ms var(--ease-out);
+}
+
+/* Custom thin warm scrollbars for inspector panels */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -20,9 +96,20 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(120, 113, 108, 0.22);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.25);
+  background: rgba(120, 113, 108, 0.38);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

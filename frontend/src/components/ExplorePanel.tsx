@@ -1,6 +1,33 @@
-import { useEffect, useState } from "react";
-import { Building2, Database, FileText, Loader2, MapPin, Ruler, Search, ShieldCheck } from "lucide-react";
-import { SelectedBuildingInfo, ZoneCatalogEntry } from "../types";
+import { useEffect, useRef, useState } from "react";
+import {
+  Building2,
+  Database,
+  ExternalLink,
+  FileDown,
+  Globe,
+  Loader2,
+  MapPin,
+  Ruler,
+  Search,
+} from "lucide-react";
+import { FeedbackEntry, SelectedBuildingInfo, ZoneCatalogEntry } from "../types";
+import { isParkId } from "../utils/glbProcessor";
+import { openPreCipReport } from "../utils/reportExport";
+
+interface FirecrawlItem {
+  url: string;
+  title: string;
+  description: string;
+  domain: string;
+}
+
+interface FirecrawlResponse {
+  ok: boolean;
+  configured: boolean;
+  cached?: boolean;
+  items?: FirecrawlItem[];
+  error?: string;
+}
 
 interface ExplorePanelProps {
   zones: ZoneCatalogEntry[];
@@ -9,7 +36,10 @@ interface ExplorePanelProps {
   selectedBuilding: SelectedBuildingInfo | null;
   availableMeshNames: string[];
   cromaConfigured: boolean;
+  firecrawlConfigured: boolean;
+  feedbackItems: FeedbackEntry[];
   onSelectZone: (zoneId: string) => void;
+  onSimulateHere?: () => void;
 }
 
 interface SiiPropertyData {
@@ -111,7 +141,10 @@ export function ExplorePanel({
   selectedBuilding,
   availableMeshNames,
   cromaConfigured,
+  firecrawlConfigured,
+  feedbackItems,
   onSelectZone,
+  onSimulateHere,
 }: ExplorePanelProps) {
   const [comuna, setComuna] = useState(selectedZone.sampleSiiRol.comuna);
   const [block, setBlock] = useState(String(selectedZone.sampleSiiRol.block));
@@ -119,16 +152,87 @@ export function ExplorePanel({
   const [siiLoading, setSiiLoading] = useState(false);
   const [siiResult, setSiiResult] = useState<SiiPropertyResponse | null>(null);
 
-  const [searchQuery, setSearchQuery] = useState(selectedZone.cromaSearchHint);
-  const [searchLoading, setSearchLoading] = useState(false);
-  const [searchResult, setSearchResult] = useState<CromaSearchResponse | null>(null);
+  const [legalLoading, setLegalLoading] = useState(false);
+  const [legalResult, setLegalResult] = useState<CromaSearchResponse | null>(null);
+  const legalCacheRef = useRef<Map<string, CromaSearchResponse>>(new Map());
+
+  const communeName = selectedZone.quadrant === "nunoa" ? "Ñuñoa" : "Las Condes";
+  const [webQuery, setWebQuery] = useState(
+    `Ordenanza Plan Regulador Comunal ${communeName} ${selectedZone.prcZone.split(" ")[0]}`
+  );
+  const [webLoading, setWebLoading] = useState(false);
+  const [webResult, setWebResult] = useState<FirecrawlResponse | null>(null);
 
   useEffect(() => {
     setComuna(selectedZone.sampleSiiRol.comuna);
     setBlock(String(selectedZone.sampleSiiRol.block));
     setLot(String(selectedZone.sampleSiiRol.lot));
-    setSearchQuery(selectedZone.cromaSearchHint);
+    const cName = selectedZone.quadrant === "nunoa" ? "Ñuñoa" : "Las Condes";
+    setWebQuery(
+      `Ordenanza Plan Regulador Comunal ${cName} ${selectedZone.prcZone.split(" ")[0]}`
+    );
   }, [selectedZone]);
+
+  async function runFirecrawlSearch(customQuery?: string) {
+    const q = (customQuery ?? webQuery).trim();
+    if (!q || webLoading) return;
+    if (customQuery) setWebQuery(customQuery);
+    setWebLoading(true);
+    try {
+      const res = await fetch("/api/firecrawl/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: q }),
+      });
+      const data = (await res.json()) as FirecrawlResponse;
+      setWebResult(data);
+    } catch (err) {
+      setWebResult({
+        ok: false,
+        configured: firecrawlConfigured,
+        error: err instanceof Error ? err.message : "Error consultando Firecrawl",
+      });
+    } finally {
+      setWebLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!cromaConfigured || !selectedZone.cromaSearchHint) {
+      setLegalResult(null);
+      return;
+    }
+
+    const cached = legalCacheRef.current.get(selectedZone.id);
+    if (cached) {
+      setLegalResult(cached);
+      return;
+    }
+
+    let cancelled = false;
+    setLegalLoading(true);
+    fetch("/api/croma/search", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query: selectedZone.cromaSearchHint, source: "all" }),
+    })
+      .then((res) => res.json() as Promise<CromaSearchResponse>)
+      .then((data) => {
+        if (cancelled) return;
+        legalCacheRef.current.set(selectedZone.id, data);
+        setLegalResult(data);
+      })
+      .catch(() => {
+        if (!cancelled) setLegalResult(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLegalLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedZone.id, selectedZone.cromaSearchHint, cromaConfigured]);
 
   async function handleSiiLookup() {
     setSiiLoading(true);
@@ -155,45 +259,59 @@ export function ExplorePanel({
     }
   }
 
-  async function handleCromaSearch() {
-    if (!searchQuery.trim()) return;
-    setSearchLoading(true);
-    try {
-      const res = await fetch("/api/croma/search", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: searchQuery, source: "all" }),
-      });
-      const data = (await res.json()) as CromaSearchResponse;
-      setSearchResult(data);
-    } catch {
-      setSearchResult({ ok: false });
-    } finally {
-      setSearchLoading(false);
-    }
-  }
-
   const payload = siiResult?.data?.data ?? siiResult?.data;
   const prop = payload?.property;
   const siiNotFound = siiResult?.ok && payload?.found === false;
-  const leyHits = extractHits(searchResult?.results?.leychile?.data);
-  const cgrHits = extractHits(searchResult?.results?.contraloria?.data);
+  const leyHits = extractHits(legalResult?.results?.leychile?.data);
+  const cgrHits = extractHits(legalResult?.results?.contraloria?.data);
   const combinedHits: Array<Record<string, unknown> & { _src: string }> = [
-    ...leyHits.map((h) => ({ ...h, _src: "Ley Chile" })),
-    ...cgrHits.map((h) => ({ ...h, _src: "Contraloría" })),
+    ...leyHits.slice(0, 2).map((h) => ({ ...h, _src: "Ley Chile" })),
+    ...cgrHits.slice(0, 2).map((h) => ({ ...h, _src: "Contraloría" })),
   ];
 
+  const isVacantLot = Boolean(selectedBuilding?.isVacantLot);
+  const hasMeasuredBuilding =
+    Boolean(selectedBuilding) &&
+    !isVacantLot &&
+    (selectedBuilding?.realHeightM || 0) > 0 &&
+    !isParkId(selectedBuilding?.buildingId);
+
+  const heightRatioPct =
+    hasMeasuredBuilding && selectedZone.maxFloors > 0 && selectedBuilding
+      ? Math.min(100, Math.round((selectedBuilding.estimatedFloors / selectedZone.maxFloors) * 100))
+      : 0;
+  const remainingFloors =
+    hasMeasuredBuilding && selectedZone.maxFloors > 0 && selectedBuilding
+      ? selectedZone.maxFloors - selectedBuilding.estimatedFloors
+      : 0;
+  const isOverPrc =
+    hasMeasuredBuilding &&
+    selectedZone.maxFloors > 0 &&
+    Boolean(selectedBuilding && selectedBuilding.estimatedFloors > selectedZone.maxFloors);
+  const hasGrowthPotential = hasMeasuredBuilding && remainingFloors >= 3;
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {/* Zone Switcher */}
       <div>
-        <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-          Manzana / Sector en 3D
-        </label>
+        <div className="mb-1.5 flex items-center justify-between">
+          <label
+            htmlFor="zone-select"
+            className="font-mono text-[10px] font-medium uppercase tracking-wider text-stone-400"
+          >
+            Manzana / Sector
+          </label>
+          {availableMeshNames.length > 0 && (
+            <span className="font-mono text-[10px] tabular-nums text-stone-400">
+              {availableMeshNames.length} volúmenes
+            </span>
+          )}
+        </div>
         <select
+          id="zone-select"
           value={selectedZone.id}
           onChange={(e) => onSelectZone(e.target.value)}
-          className="w-full rounded-lg border border-white/10 bg-zinc-900 px-3 py-2 text-xs text-zinc-100 outline-none focus:border-violet-500"
+          className="w-full rounded-lg border border-stone-200/90 bg-[#FAF8F5] px-3 py-2 text-xs text-stone-900 outline-none transition-[border-color,background-color] duration-150 focus:border-[#C2593F] focus:bg-white"
         >
           {zones.map((z) => (
             <option key={z.id} value={z.id}>
@@ -202,86 +320,154 @@ export function ExplorePanel({
           ))}
         </select>
 
+        {/* Selected Building Elevation & Footprint Strip */}
         {(selectedBuilding || selectedMeshName) && (
-          <div className="mt-2 rounded-lg border border-violet-500/30 bg-violet-500/10 p-2.5 text-[11px] text-violet-200">
+          <div className="mt-3 rounded-lg border border-stone-200/80 bg-[#FAF8F5] p-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 font-medium">
-                <Ruler className="h-3.5 w-3.5 text-violet-300" />
-                {selectedBuilding?.displayName || selectedMeshName?.replace(/_/g, " ")}
+              <span className="flex items-center gap-1.5 text-xs font-medium text-stone-900">
+                <Ruler className="h-3.5 w-3.5 shrink-0 text-[#C2593F]" />
+                <span className="truncate">
+                  {selectedBuilding?.displayName || selectedMeshName?.replace(/_/g, " ")}
+                </span>
               </span>
-              <span className="font-mono text-[10px] text-violet-300">
-                {availableMeshNames.length} edificios
-              </span>
-            </div>
-            {selectedBuilding &&
-              selectedBuilding.realHeightM > 0 &&
-              selectedBuilding.buildingId !== "plaza_peru" && (
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-violet-500/20 pt-2">
-                  <div className="flex items-center gap-3 font-mono text-[10px] text-zinc-200">
-                    <span>
-                      Altura real:{" "}
-                      <strong className="text-emerald-300">
-                        {selectedBuilding.realHeightM} m (~{selectedBuilding.estimatedFloors}P)
-                      </strong>
-                    </span>
-                    <span>
-                      Huella: <strong>{selectedBuilding.footprintM2} m²</strong>
-                    </span>
-                  </div>
-                  {selectedZone.maxFloors > 0 && (
-                    <span
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                        selectedBuilding.estimatedFloors > selectedZone.maxFloors
-                          ? "bg-amber-500/20 text-amber-300"
-                          : "bg-emerald-500/20 text-emerald-300"
-                      }`}
-                    >
-                      {selectedBuilding.estimatedFloors > selectedZone.maxFloors
-                        ? `Sobre tope PRC (${selectedZone.maxFloors}P)`
-                        : `Dentro tope PRC (${selectedZone.maxFloors}P)`}
-                    </span>
-                  )}
-                </div>
+              {selectedZone.maxFloors > 0 && (isVacantLot || (hasMeasuredBuilding && selectedBuilding)) && (
+                <span
+                  className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium ${
+                    isVacantLot || hasGrowthPotential
+                      ? "bg-emerald-100/80 text-emerald-800"
+                      : isOverPrc
+                        ? "bg-amber-100/80 text-amber-800"
+                        : "bg-stone-200/80 text-stone-700"
+                  }`}
+                >
+                  {isVacantLot
+                    ? `Terreno libre · Hasta ${selectedZone.maxFloors}P`
+                    : isOverPrc
+                      ? `Preexistente sobre PRC (${selectedZone.maxFloors}P)`
+                      : hasGrowthPotential
+                        ? `Potencial +${remainingFloors}P`
+                        : `Consolidado (${selectedBuilding?.estimatedFloors}/${selectedZone.maxFloors}P)`}
+                </span>
               )}
+            </div>
+
+            {isVacantLot && selectedBuilding && (
+              <p className="mt-2 border-t border-stone-200/70 pt-2 text-[11px] leading-relaxed text-emerald-800">
+                Terreno vacío (~{selectedBuilding.footprintM2.toLocaleString("es-CL")} m²). Apto para
+                simular un proyecto nuevo según PRC {selectedZone.prcZone.split(" ")[0]}.
+              </p>
+            )}
+
+            {hasMeasuredBuilding && selectedBuilding && (
+              <div className="mt-2.5 space-y-2 border-t border-stone-200/70 pt-2.5">
+                <div className="flex items-center justify-between font-mono text-[11px] tabular-nums">
+                  <span className="text-stone-500">
+                    Cota{" "}
+                    <strong className="font-semibold text-stone-900">
+                      {selectedBuilding.realHeightM} m
+                    </strong>{" "}
+                    <span className="text-[#C2593F]">(~{selectedBuilding.estimatedFloors}P)</span>
+                  </span>
+                  <span className="text-stone-500">
+                    Huella{" "}
+                    <strong className="font-semibold text-stone-900">
+                      {selectedBuilding.footprintM2.toLocaleString("es-CL")} m²
+                    </strong>
+                  </span>
+                </div>
+
+                {selectedZone.maxFloors > 0 && (
+                  <div>
+                    <div className="h-1 w-full overflow-hidden rounded-full bg-stone-200/70">
+                      <div
+                        className={`h-full rounded-full transition-[width] duration-200 ${
+                          isOverPrc
+                            ? "bg-amber-500"
+                            : hasGrowthPotential
+                              ? "bg-emerald-500"
+                              : "bg-[#C2593F]"
+                        }`}
+                        style={{ width: `${heightRatioPct}%` }}
+                      />
+                    </div>
+                    <div className="mt-1 flex justify-between font-mono text-[9px] tabular-nums text-stone-400">
+                      <span>0P</span>
+                      <span>
+                        Uso de altura normativa: {selectedBuilding.estimatedFloors}/
+                        {selectedZone.maxFloors}P
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {isOverPrc && (
+                  <p className="text-[11px] leading-relaxed text-amber-800">
+                    Edificio preexistente construido bajo normativa anterior (Art. 62 LGUC). Se
+                    muestra como contexto urbano.
+                  </p>
+                )}
+                {hasGrowthPotential && (
+                  <p className="text-[11px] leading-relaxed text-emerald-800">
+                    Predio subutilizado: admite hasta {selectedZone.maxFloors}P (+{remainingFloors}P
+                    de potencial constructivo).
+                  </p>
+                )}
+              </div>
+            )}
+
+            {!isParkId(selectedZone.id) && onSimulateHere && (
+              <button
+                type="button"
+                onClick={onSimulateHere}
+                className="mt-2.5 flex w-full items-center justify-center rounded-md border border-[#C2593F]/30 bg-[#FDF8F6] px-2.5 py-1.5 text-[11px] font-medium text-[#9F412A] transition-colors hover:bg-[#F9EFEA]"
+              >
+                {isVacantLot
+                  ? "Simular edificio en este terreno →"
+                  : "Simular nuevo proyecto en este predio →"}
+              </button>
+            )}
           </div>
         )}
       </div>
 
-      {/* Selected Zone PRC Card */}
-      <div className="rounded-xl border border-white/10 bg-zinc-900/70 p-3.5">
+      {/* Selected Zone PRC Sheet */}
+      <div className="border-t border-stone-200/80 pt-4">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <h3 className="text-sm font-semibold text-zinc-100">{selectedZone.name}</h3>
-            <p className="mt-0.5 flex items-center gap-1 text-[11px] text-zinc-400">
-              <MapPin className="h-3 w-3 shrink-0 text-violet-400" />
+            <h3 className="text-sm font-semibold tracking-tight text-stone-900">
+              {selectedZone.name}
+            </h3>
+            <p className="mt-0.5 flex items-center gap-1 text-[11px] text-stone-500">
+              <MapPin className="h-3 w-3 shrink-0 text-stone-400" />
               {selectedZone.streets}
             </p>
           </div>
-          <span className="shrink-0 rounded-md bg-violet-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-violet-300">
+          <span className="shrink-0 rounded bg-[#C2593F]/10 px-2 py-0.5 font-mono text-[10px] font-medium text-[#9F412A]">
             {selectedZone.prcZone.split(" ")[0]}
           </span>
         </div>
 
-        <p className="mt-2.5 text-xs leading-relaxed text-zinc-300">{selectedZone.summary}</p>
+        <p className="mt-2.5 text-xs leading-relaxed text-stone-600">{selectedZone.summary}</p>
 
-        <div className="mt-3 grid grid-cols-3 gap-2">
-          <div className="rounded-lg border border-white/5 bg-zinc-950/70 p-2">
-            <div className="text-[10px] text-zinc-500">Altura Máx.</div>
-            <div className="font-mono text-xs font-semibold text-zinc-100">
+        {/* Hairline 3-column Metric Grid */}
+        <div className="mt-3.5 grid grid-cols-3 divide-x divide-stone-200/80 border-y border-stone-200/80 py-2.5">
+          <div className="pr-2">
+            <div className="text-[10px] text-stone-400">Altura Máx.</div>
+            <div className="mt-0.5 font-mono text-xs font-semibold tabular-nums text-stone-900">
               {selectedZone.maxFloors === 0
                 ? "Protegida"
                 : `${selectedZone.maxFloors}P / ${selectedZone.maxHeightM}m`}
             </div>
           </div>
-          <div className="rounded-lg border border-white/5 bg-zinc-950/70 p-2">
-            <div className="text-[10px] text-zinc-500">Constructib.</div>
-            <div className="font-mono text-xs font-semibold text-zinc-100">
+          <div className="px-2.5">
+            <div className="text-[10px] text-stone-400">Constructib.</div>
+            <div className="mt-0.5 font-mono text-xs font-semibold tabular-nums text-stone-900">
               {selectedZone.floorAreaRatio || "0.0"}
             </div>
           </div>
-          <div className="rounded-lg border border-white/5 bg-zinc-950/70 p-2">
-            <div className="text-[10px] text-zinc-500">Avalúo Est.</div>
-            <div className="font-mono text-xs font-semibold text-zinc-100">
+          <div className="pl-2.5">
+            <div className="text-[10px] text-stone-400">Avalúo Est.</div>
+            <div className="mt-0.5 font-mono text-xs font-semibold tabular-nums text-stone-900">
               {selectedZone.estimatedAppraisalUfM2
                 ? `${selectedZone.estimatedAppraisalUfM2} UF/m²`
                 : "BNUP"}
@@ -289,66 +475,86 @@ export function ExplorePanel({
           </div>
         </div>
 
-        <div className="mt-2.5 flex flex-wrap gap-1.5">
-          {selectedZone.allowedUses.map((use) => (
-            <span
-              key={use}
-              className="rounded-full border border-white/10 bg-zinc-800/70 px-2 py-0.5 text-[10px] capitalize text-zinc-300"
-            >
-              {use.replace("_", " ")}
-            </span>
-          ))}
-          {selectedZone.gastronomySetbackException && (
-            <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-300">
-              Excepción antejardín gastronomía
-            </span>
-          )}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            {selectedZone.allowedUses.map((use) => (
+              <span
+                key={use}
+                className="rounded bg-stone-100 px-2 py-0.5 text-[10px] capitalize text-stone-600"
+              >
+                {use.replace("_", " ")}
+              </span>
+            ))}
+            {selectedZone.gastronomySetbackException && (
+              <span className="rounded bg-amber-50 px-2 py-0.5 text-[10px] text-amber-800">
+                Excepción gastronomía
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              openPreCipReport({
+                zone: selectedZone,
+                building: selectedBuilding,
+                sii: prop || null,
+                feedbackItems,
+              })
+            }
+            className="inline-flex items-center gap-1.5 rounded-md border border-stone-200/90 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-700 transition-[color,background-color,border-color,transform] duration-150 hover:border-stone-300 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C2593F]/35 active:scale-[0.98]"
+          >
+            <FileDown className="h-3.5 w-3.5 text-[#C2593F]" />
+            Exportar Pre-CIP
+          </button>
         </div>
       </div>
 
       {/* Live Croma Mapas SII Lookup */}
-      <div className="rounded-xl border border-white/10 bg-zinc-900/70 p-3.5">
+      <div className="border-t border-stone-200/80 pt-4">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
-            <Database className="h-3.5 w-3.5 text-emerald-400" />
-            <span>Mapas SII en vivo (Croma)</span>
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-stone-900">
+            <Database className="h-3.5 w-3.5 text-emerald-600" />
+            <span>Mapas SII · Croma</span>
           </div>
           <span
-            className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-              cromaConfigured
-                ? "bg-emerald-500/15 text-emerald-300"
-                : "bg-amber-500/15 text-amber-300"
+            className={`inline-flex items-center gap-1 font-mono text-[10px] ${
+              cromaConfigured ? "text-emerald-700" : "text-amber-700"
             }`}
           >
-            {cromaConfigured ? "API Conectada" : "Falta CROMA_API_KEY"}
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                cromaConfigured ? "bg-emerald-500" : "bg-amber-500"
+              }`}
+            />
+            {cromaConfigured ? "Conectado" : "Sin API Key"}
           </span>
         </div>
 
         <div className="mt-2.5 grid grid-cols-3 gap-2">
           <div>
-            <label className="text-[10px] text-zinc-400">Comuna / Cód</label>
+            <label className="text-[10px] text-stone-400">Comuna / Cód</label>
             <input
               value={comuna}
               onChange={(e) => setComuna(e.target.value)}
-              className="mt-0.5 w-full rounded-md border border-white/10 bg-zinc-950 px-2 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-violet-500"
+              className="mt-0.5 w-full rounded-md border border-stone-200/90 bg-[#FAF8F5] px-2 py-1.5 font-mono text-xs text-stone-900 outline-none transition-[border-color,background-color] duration-150 focus:border-[#C2593F] focus:bg-white"
             />
           </div>
           <div>
-            <label className="text-[10px] text-zinc-400">Manzana</label>
+            <label className="text-[10px] text-stone-400">Manzana</label>
             <input
               type="number"
               value={block}
               onChange={(e) => setBlock(e.target.value)}
-              className="mt-0.5 w-full rounded-md border border-white/10 bg-zinc-950 px-2 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-violet-500"
+              className="mt-0.5 w-full rounded-md border border-stone-200/90 bg-[#FAF8F5] px-2 py-1.5 font-mono text-xs tabular-nums text-stone-900 outline-none transition-[border-color,background-color] duration-150 focus:border-[#C2593F] focus:bg-white"
             />
           </div>
           <div>
-            <label className="text-[10px] text-zinc-400">Predio</label>
+            <label className="text-[10px] text-stone-400">Predio</label>
             <input
               type="number"
               value={lot}
               onChange={(e) => setLot(e.target.value)}
-              className="mt-0.5 w-full rounded-md border border-white/10 bg-zinc-950 px-2 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-violet-500"
+              className="mt-0.5 w-full rounded-md border border-stone-200/90 bg-[#FAF8F5] px-2 py-1.5 font-mono text-xs tabular-nums text-stone-900 outline-none transition-[border-color,background-color] duration-150 focus:border-[#C2593F] focus:bg-white"
             />
           </div>
         </div>
@@ -357,89 +563,90 @@ export function ExplorePanel({
           type="button"
           onClick={handleSiiLookup}
           disabled={siiLoading}
-          className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-lg bg-violet-600 px-3 py-2 text-xs font-medium text-white transition hover:bg-violet-500 disabled:opacity-50"
+          className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-lg bg-[#C2593F] px-3 py-2 text-xs font-medium text-white transition-[background-color,transform] duration-150 hover:bg-[#A84931] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C2593F]/45 active:scale-[0.98] disabled:opacity-50"
         >
           {siiLoading ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : (
             <Building2 className="h-3.5 w-3.5" />
           )}
-          Consultar Rol SII en Croma
+          Consultar Rol SII
         </button>
 
         {siiResult && (
-          <div className="mt-3 rounded-lg border border-white/10 bg-zinc-950/90 p-2.5 text-xs">
+          <div className="mt-3 rounded-lg border border-stone-200 bg-[#FAF8F5] p-3 text-xs">
             {!siiResult.ok ? (
-              <p className="text-amber-300">
+              <p className="text-amber-800">
                 {siiResult.error || "No se pudo consultar SII."}
                 {!siiResult.configured &&
                   " Agrega CROMA_API_KEY en tu archivo .env y reinicia el backend."}
               </p>
             ) : siiNotFound ? (
-              <p className="text-amber-300">
+              <p className="text-amber-800">
                 Rol {payload?.rol || `${comuna}-${block}-${lot}`} no encontrado en SII Mapas.
               </p>
             ) : prop ? (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono font-semibold text-emerald-300">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 border-b border-stone-200 pb-2">
+                  <span className="font-mono font-semibold text-emerald-700">
                     ROL {prop.rol || `${comuna}-${block}-${lot}`}
                   </span>
-                  <span className="text-[10px] text-zinc-400">
+                  <span className="font-mono text-[10px] text-stone-500">
                     {prop.valuation_period || payload?.served_from || prop.served_from || "live"}
                   </span>
                 </div>
-                {prop.address && (
-                  <p className="font-medium text-zinc-100">{prop.address}</p>
-                )}
-                <div className="grid grid-cols-2 gap-1.5 pt-1 text-[11px]">
-                  <div>
-                    <span className="text-zinc-500">Destino:</span>{" "}
-                    <span className="text-zinc-200">{prop.land_use || "—"}</span>
+                {prop.address && <p className="font-medium text-stone-900">{prop.address}</p>}
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
+                  <div className="flex justify-between gap-1">
+                    <span className="text-stone-500">Destino</span>
+                    <span className="truncate text-stone-800">{prop.land_use || "—"}</span>
                   </div>
-                  <div>
-                    <span className="text-zinc-500">Avalúo Total:</span>{" "}
-                    <span className="font-mono text-zinc-100">
+                  <div className="flex justify-between gap-1">
+                    <span className="text-stone-500">Avalúo</span>
+                    <span className="font-mono tabular-nums text-stone-900">
                       {formatClp(prop.appraisal_total)}
                     </span>
                   </div>
-                  <div>
-                    <span className="text-zinc-500">Afecto:</span>{" "}
-                    <span className="font-mono text-zinc-300">
+                  <div className="flex justify-between gap-1">
+                    <span className="text-stone-500">Afecto</span>
+                    <span className="font-mono tabular-nums text-stone-700">
                       {formatClp(prop.appraisal_taxable)}
                     </span>
                   </div>
-                  <div>
-                    <span className="text-zinc-500">Exento:</span>{" "}
-                    <span className="font-mono text-zinc-300">
+                  <div className="flex justify-between gap-1">
+                    <span className="text-stone-500">Exento</span>
+                    <span className="font-mono tabular-nums text-stone-700">
                       {formatClp(prop.appraisal_exempt)}
                     </span>
                   </div>
-                  <div>
-                    <span className="text-zinc-500">Terreno:</span>{" "}
-                    <span className="font-mono text-zinc-200">
+                  <div className="flex justify-between gap-1">
+                    <span className="text-stone-500">Terreno</span>
+                    <span className="font-mono tabular-nums text-stone-800">
                       {prop.land_area ? `${prop.land_area} ${prop.land_area_unit || "m²"}` : "—"}
                     </span>
                   </div>
-                  <div>
-                    <span className="text-zinc-500">Edificado:</span>{" "}
-                    <span className="font-mono text-zinc-200">
+                  <div className="flex justify-between gap-1">
+                    <span className="text-stone-500">Edificado</span>
+                    <span className="font-mono tabular-nums text-stone-800">
                       {prop.built_area_m2 ? `${prop.built_area_m2} m²` : "—"}
                     </span>
                   </div>
                 </div>
                 {prop.homogeneous_area?.unit_value && (
-                  <div className="mt-1 rounded bg-zinc-900/90 px-2 py-1 text-[10px] text-zinc-300">
-                    Área Homogénea <span className="font-mono text-violet-300">{prop.homogeneous_area.code}</span>:{" "}
-                    <span className="font-mono font-semibold text-zinc-100">
+                  <div className="border-t border-stone-200 pt-2 text-[10px] text-stone-600">
+                    Área Homogénea{" "}
+                    <span className="font-mono text-[#C2593F]">{prop.homogeneous_area.code}</span>:{" "}
+                    <span className="font-mono font-semibold tabular-nums text-stone-900">
                       {formatClp(prop.homogeneous_area.unit_value)}/m²
                     </span>
-                    {prop.homogeneous_area.area_range ? ` (${prop.homogeneous_area.area_range} m²)` : ""}
+                    {prop.homogeneous_area.area_range
+                      ? ` (${prop.homogeneous_area.area_range} m²)`
+                      : ""}
                   </div>
                 )}
               </div>
             ) : (
-              <pre className="max-h-36 overflow-auto font-mono text-[10px] text-zinc-300">
+              <pre className="max-h-36 overflow-auto font-mono text-[10px] text-stone-700">
                 {JSON.stringify(siiResult.data, null, 2)}
               </pre>
             )}
@@ -447,28 +654,128 @@ export function ExplorePanel({
         )}
       </div>
 
-      {/* Live Croma Ley Chile + Contraloría Search */}
-      <div className="rounded-xl border border-white/10 bg-zinc-900/70 p-3.5">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
-          <ShieldCheck className="h-3.5 w-3.5 text-violet-400" />
-          <span>Ley Chile &amp; Contraloría (Croma)</span>
+      {/* Automatic Legal & Jurisprudence Context (Croma) */}
+      {(legalLoading || combinedHits.length > 0) && (
+        <div className="border-t border-stone-200/80 pt-4">
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-[10px] font-medium uppercase tracking-wider text-stone-400">
+              Jurisprudencia y Normas · {selectedZone.prcZone.split(" ")[0]}
+            </span>
+            {legalLoading && <Loader2 className="h-3 w-3 animate-spin text-stone-400" />}
+          </div>
+
+          {combinedHits.length > 0 && (
+            <div className="mt-2.5 divide-y divide-stone-200/70">
+              {combinedHits.map((item, idx) => {
+                const titleText = String(
+                  item.name ||
+                    item.title ||
+                    item.titulo ||
+                    item.materia ||
+                    (typeof item.subject === "string" ? item.subject : "") ||
+                    "Registro oficial"
+                );
+                const subText =
+                  item.name && item.title
+                    ? String(item.title)
+                    : String(item.excerpt || item.snippet || item.resumen || item.subject || "");
+                const dateOrNum = [
+                  item.number || item.numero ? `#${String(item.number || item.numero)}` : "",
+                  item.publication_date || item.issued_date || item.date || item.fecha || "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
+                const externalUrl =
+                  typeof item.url === "string"
+                    ? item.url
+                    : typeof item.link === "string"
+                      ? item.link
+                      : null;
+
+                return (
+                  <div key={idx} className="py-2.5 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[10px] font-medium text-[#9F412A]">
+                        {item._src} {dateOrNum ? `· ${dateOrNum}` : ""}
+                      </span>
+                      {externalUrl && (
+                        <a
+                          href={externalUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-0.5 font-mono text-[10px] text-stone-400 transition-colors hover:text-[#C2593F]"
+                        >
+                          Ver <ExternalLink className="h-2.5 w-2.5" />
+                        </a>
+                      )}
+                    </div>
+                    <p className="mt-1 font-medium leading-snug text-stone-800">{titleText}</p>
+                    {subText && subText !== titleText && (
+                      <p className="mt-0.5 leading-relaxed text-stone-500">{subText}</p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Municipal Ordinances & Live Web Radar (Firecrawl) */}
+      <div className="border-t border-stone-200/80 pt-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-stone-900">
+            <Globe className="h-3.5 w-3.5 text-[#C2593F]" />
+            <span>Ordenanzas &amp; Web Municipal</span>
+          </div>
+          <span
+            className={`font-mono text-[10px] font-medium ${
+              firecrawlConfigured ? "text-emerald-700" : "text-stone-400"
+            }`}
+          >
+            {firecrawlConfigured ? "Firecrawl activo" : "Sin API key"}
+          </span>
+        </div>
+
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            onClick={() =>
+              runFirecrawlSearch(`Ordenanza Plan Regulador Comunal ${communeName}`)
+            }
+            className="rounded-md border border-stone-200 bg-white px-2 py-1 font-mono text-[10px] text-stone-700 transition-colors hover:border-[#C2593F]/45 hover:text-stone-900"
+          >
+            Ordenanza PRC
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              runFirecrawlSearch(
+                `Permisos edificación DOM ${communeName} ${selectedZone.name.split(" ")[0]}`
+              )
+            }
+            className="rounded-md border border-stone-200 bg-white px-2 py-1 font-mono text-[10px] text-stone-700 transition-colors hover:border-[#C2593F]/45 hover:text-stone-900"
+          >
+            Obras y Permisos DOM
+          </button>
         </div>
 
         <div className="mt-2 flex gap-1.5">
           <input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleCromaSearch()}
-            placeholder="Ej: antejardín Las Condes, permiso edificación..."
-            className="w-full rounded-lg border border-white/10 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 outline-none focus:border-violet-500"
+            value={webQuery}
+            onChange={(e) => setWebQuery(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && runFirecrawlSearch()}
+            placeholder={`Buscar ordenanza en ${communeName}...`}
+            className="w-full rounded-md border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-900 outline-none focus:border-[#C2593F]"
           />
           <button
             type="button"
-            onClick={handleCromaSearch}
-            disabled={searchLoading}
-            className="shrink-0 rounded-lg bg-zinc-800 px-2.5 py-1.5 text-xs text-zinc-100 hover:bg-zinc-700 disabled:opacity-50"
+            onClick={() => runFirecrawlSearch()}
+            disabled={webLoading || !webQuery.trim()}
+            aria-label="Buscar ordenanzas municipales"
+            className="inline-flex shrink-0 items-center justify-center rounded-md bg-stone-900 px-2.5 py-1.5 text-xs text-white transition-colors hover:bg-stone-800 disabled:opacity-50"
           >
-            {searchLoading ? (
+            {webLoading ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
               <Search className="h-3.5 w-3.5" />
@@ -476,51 +783,43 @@ export function ExplorePanel({
           </button>
         </div>
 
-        {searchResult && (
+        {webResult && (
           <div className="mt-2.5 space-y-2">
-            {searchResult.results?.leychile && !searchResult.results.leychile.ok && (
-              <p className="text-[11px] text-amber-300">
-                Ley Chile: {searchResult.results.leychile.error}
+            {!webResult.ok ? (
+              <p className="rounded-md border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-800">
+                {webResult.error || "No se pudo consultar Firecrawl."}
               </p>
-            )}
-            {combinedHits.map((item, idx) => {
-              const titleText = String(
-                item.name ||
-                  item.title ||
-                  item.titulo ||
-                  item.materia ||
-                  (typeof item.subject === "string" ? item.subject : "") ||
-                  "Registro oficial"
-              );
-              const subText =
-                item.name && item.title
-                  ? String(item.title)
-                  : String(item.excerpt || item.snippet || item.resumen || item.subject || "");
-              const dateOrNum = [
-                item.number || item.numero ? `#${String(item.number || item.numero)}` : "",
-                item.publication_date || item.issued_date || item.date || item.fecha || "",
-              ]
-                .filter(Boolean)
-                .join(" · ");
-              return (
-                <div
-                  key={idx}
-                  className="rounded-lg border border-white/5 bg-zinc-950/80 p-2 text-[11px]"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1 font-medium text-violet-300">
-                      <FileText className="h-3 w-3" />
-                      {item._src}
-                    </span>
-                    <span className="font-mono text-[10px] text-zinc-500">{dateOrNum}</span>
+            ) : (webResult.items || []).length === 0 ? (
+              <p className="text-[11px] text-stone-500">Sin resultados web para esa búsqueda.</p>
+            ) : (
+              <div className="divide-y divide-stone-200/70">
+                {(webResult.items || []).map((item, idx) => (
+                  <div key={idx} className="py-2 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[10px] text-[#9F412A]">
+                        {item.domain || "Web"}
+                      </span>
+                      {item.url && (
+                        <a
+                          href={item.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-0.5 font-mono text-[10px] text-stone-500 transition-colors hover:text-[#C2593F]"
+                        >
+                          Abrir <ExternalLink className="h-2.5 w-2.5" />
+                        </a>
+                      )}
+                    </div>
+                    <p className="mt-0.5 font-medium leading-snug text-stone-800">{item.title}</p>
+                    {item.description && (
+                      <p className="mt-0.5 line-clamp-2 leading-relaxed text-stone-500">
+                        {item.description}
+                      </p>
+                    )}
                   </div>
-                  <p className="mt-0.5 line-clamp-2 font-medium text-zinc-200">{titleText}</p>
-                  {subText && subText !== titleText && (
-                    <p className="mt-0.5 line-clamp-2 text-zinc-400">{subText}</p>
-                  )}
-                </div>
-              );
-            })}
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>

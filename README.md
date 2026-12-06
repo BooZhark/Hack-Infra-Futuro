@@ -1,4 +1,4 @@
-# URBE 3D · Hack Infra Futuro 2026
+# Trazo · Hack Infra Futuro 2026
 
 Copiloto Territorial 3D para el cuadrante **Plaza Perú / El Golf (Las Condes)** — Track 01: *Sociedad, Ciudades y Territorio (CChC)*.
 

@@ -1,18 +1,30 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Building2,
+  Bus,
   ChevronDown,
   Database,
   ExternalLink,
   FileDown,
+  FileText,
   Globe,
   Loader2,
   MapPin,
   Ruler,
+  SlidersHorizontal,
 } from "lucide-react";
-import { FeedbackEntry, SelectedBuildingInfo, ZoneCatalogEntry } from "../types";
+import {
+  ExtractedPrcResult,
+  FeedbackEntry,
+  SelectedBuildingInfo,
+  SiiPropertyData,
+  SimulationPreviewState,
+  TransitSummary,
+  ZoneCatalogEntry,
+} from "../types";
+import { formatClp, getCommuneName } from "../utils/formatters";
 import { isParkId } from "../utils/glbProcessor";
-import { openPreCipReport } from "../utils/reportExport";
+import { openPreCipReport, ReportLegalHit } from "../utils/reportExport";
 
 interface FirecrawlItem {
   url: string;
@@ -47,34 +59,11 @@ interface ExplorePanelProps {
   cromaConfigured: boolean;
   firecrawlConfigured: boolean;
   feedbackItems: FeedbackEntry[];
+  simulationPreview?: SimulationPreviewState | null;
   onSelectZone: (zoneId: string) => void;
   onSimulateHere?: () => void;
-}
-
-interface SiiPropertyData {
-  rol?: string;
-  comuna?: string;
-  comuna_code?: string;
-  block?: number;
-  lot?: number;
-  address?: string;
-  zone?: string;
-  land_use?: string;
-  appraisal_total?: number;
-  appraisal_taxable?: number;
-  appraisal_exempt?: number;
-  land_area?: number | null;
-  land_area_unit?: string;
-  built_area_m2?: number;
-  valuation_period?: string;
-  valuation_year?: number;
-  homogeneous_area?: {
-    code?: string;
-    area_range?: string;
-    unit_value?: number;
-  };
-  served_from?: string;
-  checked_at?: string;
+  onSiiLoaded?: (prop: SiiPropertyData | null) => void;
+  onApplySiiToSimulator?: (lotAreaM2: number) => void;
 }
 
 interface SiiPayload {
@@ -109,6 +98,12 @@ interface CromaSearchResponse {
       error?: string;
       data?: Record<string, unknown>;
     };
+    articles?: {
+      ok: boolean;
+      configured: boolean;
+      error?: string;
+      data?: Record<string, unknown>;
+    };
     contraloria?: {
       ok: boolean;
       configured: boolean;
@@ -116,15 +111,6 @@ interface CromaSearchResponse {
       data?: Record<string, unknown>;
     };
   };
-}
-
-function formatClp(value?: number) {
-  if (typeof value !== "number" || Number.isNaN(value)) return "—";
-  return new Intl.NumberFormat("es-CL", {
-    style: "currency",
-    currency: "CLP",
-    maximumFractionDigits: 0,
-  }).format(value);
 }
 
 function extractHits(raw?: Record<string, unknown>): Array<Record<string, unknown>> {
@@ -152,8 +138,11 @@ export function ExplorePanel({
   cromaConfigured,
   firecrawlConfigured,
   feedbackItems,
+  simulationPreview,
   onSelectZone,
   onSimulateHere,
+  onSiiLoaded,
+  onApplySiiToSimulator,
 }: ExplorePanelProps) {
   const [comuna, setComuna] = useState(selectedZone.sampleSiiRol.comuna);
   const [block, setBlock] = useState(String(selectedZone.sampleSiiRol.block));
@@ -162,27 +151,133 @@ export function ExplorePanel({
   const [siiResult, setSiiResult] = useState<SiiPropertyResponse | null>(null);
   const [exportingReport, setExportingReport] = useState(false);
 
+  const [legalOpen, setLegalOpen] = useState(false);
   const [legalLoading, setLegalLoading] = useState(false);
   const [legalResult, setLegalResult] = useState<CromaSearchResponse | null>(null);
   const legalCacheRef = useRef<Map<string, CromaSearchResponse>>(new Map());
 
-  const communeName = selectedZone.quadrant === "nunoa" ? "Ñuñoa" : "Las Condes";
+  const [transitOpen, setTransitOpen] = useState(false);
+  const [transitLoading, setTransitLoading] = useState(false);
+  const [transitResult, setTransitResult] = useState<TransitSummary | null>(null);
+  const transitCacheRef = useRef<Map<string, TransitSummary>>(new Map());
+
+  const [prcUrl, setPrcUrl] = useState("");
+  const [prcLoading, setPrcLoading] = useState(false);
+  const [prcResult, setPrcResult] = useState<ExtractedPrcResult | null>(null);
+
+  const communeName = getCommuneName(selectedZone.quadrant);
   const [webLoadingMode, setWebLoadingMode] = useState<"market" | "risk" | null>(null);
   const [webResult, setWebResult] = useState<FirecrawlResponse | null>(null);
+  const webRequestIdRef = useRef(0);
+  const siiRequestIdRef = useRef(0);
 
   useEffect(() => {
+    siiRequestIdRef.current += 1;
+    setSiiLoading(false);
     setComuna(selectedZone.sampleSiiRol.comuna);
     setBlock(String(selectedZone.sampleSiiRol.block));
     setLot(String(selectedZone.sampleSiiRol.lot));
     setSiiResult(null);
-  }, [selectedZone]);
+    onSiiLoaded?.(null);
+  }, [selectedZone, onSiiLoaded]);
 
   useEffect(() => {
+    webRequestIdRef.current += 1;
+    setWebLoadingMode(null);
     setWebResult(null);
   }, [selectedBuilding?.buildingId, selectedZone.id]);
 
+  // Reset displayed cached legal/transit state when zone changes, fetching only if accordion is open
+  useEffect(() => {
+    const cachedLegal = legalCacheRef.current.get(selectedZone.id) || null;
+    setLegalResult(cachedLegal);
+    const cachedTransit = transitCacheRef.current.get(selectedZone.id) || null;
+    setTransitResult(cachedTransit);
+  }, [selectedZone.id]);
+
+  // Lazy-load Croma Legal (norms + articles + Contraloría) only when <details> is opened
+  useEffect(() => {
+    if (!legalOpen || !cromaConfigured || !selectedZone.cromaSearchHint) {
+      return;
+    }
+    const cached = legalCacheRef.current.get(selectedZone.id);
+    if (cached) {
+      setLegalResult(cached);
+      return;
+    }
+
+    let cancelled = false;
+    setLegalLoading(true);
+    fetch("/api/croma/search", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        query: selectedZone.cromaSearchHint,
+        source: "all",
+        includeArticles: true,
+      }),
+    })
+      .then((res) => res.json() as Promise<CromaSearchResponse>)
+      .then((data) => {
+        if (cancelled) return;
+        legalCacheRef.current.set(selectedZone.id, data);
+        setLegalResult(data);
+      })
+      .catch(() => {
+        if (!cancelled) setLegalResult(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLegalLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [legalOpen, selectedZone.id, selectedZone.cromaSearchHint, cromaConfigured]);
+
+  // Lazy-load Red Movilidad stops when <details> is opened
+  useEffect(() => {
+    if (!transitOpen || !cromaConfigured) return;
+    const cached = transitCacheRef.current.get(selectedZone.id);
+    if (cached) {
+      setTransitResult(cached);
+      return;
+    }
+
+    let cancelled = false;
+    setTransitLoading(true);
+    fetch("/api/croma/transit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        zoneId: selectedZone.id,
+        quadrant: selectedZone.quadrant,
+        radiusM: 450,
+      }),
+    })
+      .then((res) => res.json() as Promise<TransitSummary>)
+      .then((data) => {
+        if (cancelled) return;
+        if (data.ok) {
+          transitCacheRef.current.set(selectedZone.id, data);
+        }
+        setTransitResult(data);
+      })
+      .catch(() => {
+        if (!cancelled) setTransitResult(null);
+      })
+      .finally(() => {
+        if (!cancelled) setTransitLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [transitOpen, selectedZone.id, selectedZone.quadrant, cromaConfigured]);
+
   async function runBuildingWebContext(mode: "market" | "risk") {
     if (webLoadingMode) return;
+    const reqId = ++webRequestIdRef.current;
     setWebLoadingMode(mode);
     try {
       const res = await fetch("/api/firecrawl/building", {
@@ -201,56 +296,26 @@ export function ExplorePanel({
         }),
       });
       const data = (await res.json()) as FirecrawlResponse;
-      setWebResult(data);
+      if (reqId === webRequestIdRef.current) {
+        setWebResult(data);
+      }
     } catch (err) {
-      setWebResult({
-        ok: false,
-        configured: firecrawlConfigured,
-        error: err instanceof Error ? err.message : "Error consultando Firecrawl",
-      });
+      if (reqId === webRequestIdRef.current) {
+        setWebResult({
+          ok: false,
+          configured: firecrawlConfigured,
+          error: err instanceof Error ? err.message : "Error consultando Firecrawl",
+        });
+      }
     } finally {
-      setWebLoadingMode(null);
+      if (reqId === webRequestIdRef.current) {
+        setWebLoadingMode(null);
+      }
     }
   }
 
-  useEffect(() => {
-    if (!cromaConfigured || !selectedZone.cromaSearchHint) {
-      setLegalResult(null);
-      return;
-    }
-
-    const cached = legalCacheRef.current.get(selectedZone.id);
-    if (cached) {
-      setLegalResult(cached);
-      return;
-    }
-
-    let cancelled = false;
-    setLegalLoading(true);
-    fetch("/api/croma/search", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query: selectedZone.cromaSearchHint, source: "all" }),
-    })
-      .then((res) => res.json() as Promise<CromaSearchResponse>)
-      .then((data) => {
-        if (cancelled) return;
-        legalCacheRef.current.set(selectedZone.id, data);
-        setLegalResult(data);
-      })
-      .catch(() => {
-        if (!cancelled) setLegalResult(null);
-      })
-      .finally(() => {
-        if (!cancelled) setLegalLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedZone.id, selectedZone.cromaSearchHint, cromaConfigured]);
-
   async function handleSiiLookup() {
+    const reqId = ++siiRequestIdRef.current;
     setSiiLoading(true);
     try {
       const res = await fetch("/api/croma/property", {
@@ -263,15 +328,47 @@ export function ExplorePanel({
         }),
       });
       const data = (await res.json()) as SiiPropertyResponse;
-      setSiiResult(data);
+      if (reqId === siiRequestIdRef.current) {
+        setSiiResult(data);
+        const p = data?.data?.data?.property ?? data?.data?.property ?? null;
+        onSiiLoaded?.(p);
+      }
     } catch (err) {
-      setSiiResult({
+      if (reqId === siiRequestIdRef.current) {
+        setSiiResult({
+          ok: false,
+          configured: cromaConfigured,
+          error: err instanceof Error ? err.message : "Error de red",
+        });
+      }
+    } finally {
+      if (reqId === siiRequestIdRef.current) {
+        setSiiLoading(false);
+      }
+    }
+  }
+
+  async function handleExtractPrc(e: React.FormEvent) {
+    e.preventDefault();
+    if (!prcUrl.trim() || prcLoading) return;
+    setPrcLoading(true);
+    try {
+      const res = await fetch("/api/firecrawl/extract-prc", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: prcUrl.trim() }),
+      });
+      const data = (await res.json()) as ExtractedPrcResult;
+      setPrcResult(data);
+    } catch (err) {
+      setPrcResult({
         ok: false,
-        configured: cromaConfigured,
-        error: err instanceof Error ? err.message : "Error de red",
+        configured: firecrawlConfigured,
+        url: prcUrl.trim(),
+        error: err instanceof Error ? err.message : "Error extrayendo PRC",
       });
     } finally {
-      setSiiLoading(false);
+      setPrcLoading(false);
     }
   }
 
@@ -279,11 +376,28 @@ export function ExplorePanel({
   const prop = payload?.property;
   const siiNotFound = siiResult?.ok && payload?.found === false;
 
+  const leyHits = extractHits(legalResult?.results?.leychile?.data);
+  const articleHits = extractHits(legalResult?.results?.articles?.data);
+  const cgrHits = extractHits(legalResult?.results?.contraloria?.data);
+  const combinedHits: Array<Record<string, unknown> & { _src: string }> = [
+    ...leyHits.slice(0, 2).map((h) => ({ ...h, _src: "Ley Chile" })),
+    ...articleHits.slice(0, 2).map((h) => ({ ...h, _src: "Ley Chile (Art.)" })),
+    ...cgrHits.slice(0, 2).map((h) => ({ ...h, _src: "Contraloría" })),
+  ];
+
   async function handleExportPreCip() {
     if (exportingReport) return;
     let resolvedProp: SiiPropertyData | null = prop || null;
+    const reportWin = window.open("", "_blank", "width=900,height=780");
 
     if (!resolvedProp && cromaConfigured) {
+      if (reportWin) {
+        reportWin.document.open();
+        reportWin.document.write(
+          "<!doctype html><html lang='es'><body style='font-family:system-ui,sans-serif;padding:32px;color:#52525b'>Generando informe Pre-CIP y consultando antecedentes SII...</body></html>"
+        );
+        reportWin.document.close();
+      }
       setExportingReport(true);
       try {
         const res = await fetch("/api/croma/property", {
@@ -299,6 +413,7 @@ export function ExplorePanel({
         setSiiResult(data);
         const fetchedPayload = data?.data?.data ?? data?.data;
         resolvedProp = fetchedPayload?.property || null;
+        onSiiLoaded?.(resolvedProp);
       } catch {
         // Proceed with report export even if SII lookup fails
       } finally {
@@ -306,19 +421,43 @@ export function ExplorePanel({
       }
     }
 
+    const reportLegalHits: ReportLegalHit[] = combinedHits.map((item) => {
+      const titleText =
+        item._src === "Ley Chile (Art.)"
+          ? `${String(item.norm_name || "Norma")} · ${[item.kind, item.name].filter(Boolean).join(" ")}`
+          : String(
+              item.name ||
+                item.title ||
+                item.titulo ||
+                item.materia ||
+                (typeof item.subject === "string" ? item.subject : "") ||
+                "Registro oficial"
+            );
+      const dateOrNum = [
+        item.number || item.numero ? `#${String(item.number || item.numero)}` : "",
+        item.publication_date || item.issued_date || item.date || item.fecha || "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      return {
+        source: item._src,
+        title: titleText,
+        dateOrNum,
+      };
+    });
+
     openPreCipReport({
       zone: selectedZone,
       building: selectedBuilding,
       sii: resolvedProp,
       feedbackItems,
+      simulation: simulationPreview,
+      legalHits: reportLegalHits,
+      webContext: webResult?.ok ? webResult : null,
+      transit: transitResult?.ok ? transitResult : null,
+      targetWindow: reportWin,
     });
   }
-  const leyHits = extractHits(legalResult?.results?.leychile?.data);
-  const cgrHits = extractHits(legalResult?.results?.contraloria?.data);
-  const combinedHits: Array<Record<string, unknown> & { _src: string }> = [
-    ...leyHits.slice(0, 2).map((h) => ({ ...h, _src: "Ley Chile" })),
-    ...cgrHits.slice(0, 2).map((h) => ({ ...h, _src: "Contraloría" })),
-  ];
 
   const isVacantLot = Boolean(selectedBuilding?.isVacantLot);
   const hasMeasuredBuilding =
@@ -682,6 +821,19 @@ export function ExplorePanel({
                       : ""}
                   </div>
                 )}
+                {prop.land_area &&
+                  prop.land_area > 0 &&
+                  !isParkId(selectedZone.id) &&
+                  onApplySiiToSimulator && (
+                    <button
+                      type="button"
+                      onClick={() => onApplySiiToSimulator(Math.round(prop.land_area!))}
+                      className="mt-1 flex w-full items-center justify-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-medium text-emerald-800 transition-colors hover:bg-emerald-100"
+                    >
+                      <SlidersHorizontal className="h-3 w-3" />
+                      Simular con terreno SII ({Math.round(prop.land_area).toLocaleString("es-CL")} m²) →
+                    </button>
+                  )}
               </div>
             ) : (
               <pre className="max-h-36 overflow-auto font-mono text-[10px] text-stone-700">
@@ -692,9 +844,87 @@ export function ExplorePanel({
         )}
       </details>
 
-      {/* Automatic Legal & Jurisprudence Context (Croma, Collapsible) */}
-      {(legalLoading || combinedHits.length > 0) && (
-        <details className="group border-t border-stone-200/80 pt-3.5">
+      {/* Lazy-loaded Red Movilidad Transit Connectivity (Croma) */}
+      {cromaConfigured && (
+        <details
+          open={transitOpen}
+          onToggle={(e) => setTransitOpen(e.currentTarget.open)}
+          className="group border-t border-stone-200/80 pt-3.5"
+        >
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-stone-900 [&::-webkit-details-marker]:hidden">
+            <div className="flex items-center gap-1.5">
+              <Bus className="h-3.5 w-3.5 text-stone-500" />
+              <span>Conectividad · Red Movilidad</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {transitLoading && <Loader2 className="h-3 w-3 animate-spin text-stone-400" />}
+              {transitResult?.ok && (
+                <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-800">
+                  {transitResult.transitScore}
+                </span>
+              )}
+              <ChevronDown className="h-3.5 w-3.5 text-stone-400 transition-transform duration-150 group-open:rotate-180" />
+            </div>
+          </summary>
+
+          <div className="mt-2.5">
+            {transitLoading && !transitResult ? (
+              <p className="text-[11px] text-stone-500">
+                Consultando paraderos y Metro en radio de 450 m vía Croma...
+              </p>
+            ) : transitResult && !transitResult.ok ? (
+              <p className="text-[11px] text-amber-800">
+                {transitResult.error || "No se pudo consultar Red Movilidad."}
+              </p>
+            ) : transitResult?.ok ? (
+              <div className="space-y-2.5 rounded-lg border border-stone-200/80 bg-[#FAF8F5] p-3 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-stone-500">
+                    Radio {transitResult.radiusM} m
+                  </span>
+                  <span className="font-mono text-[11px] font-semibold text-stone-900">
+                    {transitResult.metroStations} Metro · {transitResult.busStops} paraderos
+                  </span>
+                </div>
+
+                {transitResult.uniqueRoutes.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {transitResult.uniqueRoutes.slice(0, 10).map((route) => (
+                      <span
+                        key={route}
+                        className="rounded border border-stone-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-stone-700"
+                      >
+                        {route}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {transitResult.stops.length > 0 && (
+                  <div className="divide-y divide-stone-200/70 border-t border-stone-200/70 pt-1">
+                    {transitResult.stops.slice(0, 4).map((st, idx) => (
+                      <div key={idx} className="flex items-center justify-between gap-2 py-1.5">
+                        <span className="truncate font-medium text-stone-800">{st.name}</span>
+                        <span className="shrink-0 font-mono text-[10px] tabular-nums text-stone-500">
+                          {st.distanceM !== null ? `${st.distanceM} m` : st.code || "Red"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : null}
+          </div>
+        </details>
+      )}
+
+      {/* Lazy-loaded Legal & Jurisprudence Context (Croma, Collapsible) */}
+      {cromaConfigured && selectedZone.cromaSearchHint && (
+        <details
+          open={legalOpen}
+          onToggle={(e) => setLegalOpen(e.currentTarget.open)}
+          className="group border-t border-stone-200/80 pt-3.5"
+        >
           <summary className="flex cursor-pointer list-none items-center justify-between gap-2 [&::-webkit-details-marker]:hidden">
             <span className="font-mono text-[10px] font-medium uppercase tracking-wider text-stone-500">
               Jurisprudencia y Normas · {selectedZone.prcZone.split(" ")[0]}
@@ -702,28 +932,36 @@ export function ExplorePanel({
             <div className="flex items-center gap-1.5">
               {legalLoading ? (
                 <Loader2 className="h-3 w-3 animate-spin text-stone-400" />
-              ) : (
+              ) : combinedHits.length > 0 ? (
                 <span className="font-mono text-[10px] tabular-nums text-stone-400">
                   {combinedHits.length}
                 </span>
-              )}
+              ) : null}
               <ChevronDown className="h-3.5 w-3.5 text-stone-400 transition-transform duration-150 group-open:rotate-180" />
             </div>
           </summary>
 
-          {combinedHits.length > 0 && (
+          {legalLoading && combinedHits.length === 0 ? (
+            <p className="mt-2 text-[11px] text-stone-500">
+              Buscando normas, artículos y dictámenes en Ley Chile y Contraloría...
+            </p>
+          ) : combinedHits.length > 0 ? (
             <div className="mt-2.5 divide-y divide-stone-200/70">
               {combinedHits.map((item, idx) => {
-                const titleText = String(
-                  item.name ||
-                    item.title ||
-                    item.titulo ||
-                    item.materia ||
-                    (typeof item.subject === "string" ? item.subject : "") ||
-                    "Registro oficial"
-                );
-                const subText =
-                  item.name && item.title
+                const isArticle = item._src === "Ley Chile (Art.)";
+                const titleText = isArticle
+                  ? `${String(item.norm_name || "Norma")} · ${[item.kind, item.name].filter(Boolean).join(" ")}`
+                  : String(
+                      item.name ||
+                        item.title ||
+                        item.titulo ||
+                        item.materia ||
+                        (typeof item.subject === "string" ? item.subject : "") ||
+                        "Registro oficial"
+                    );
+                const subText = isArticle
+                  ? String(item.text || item.heading || "").replace(/\s+/g, " ").trim().slice(0, 180)
+                  : item.name && item.title
                     ? String(item.title)
                     : String(item.excerpt || item.snippet || item.resumen || item.subject || "");
                 const dateOrNum = [
@@ -732,12 +970,16 @@ export function ExplorePanel({
                 ]
                   .filter(Boolean)
                   .join(" · ");
+                const bcnFallback =
+                  (item._src === "Ley Chile" || isArticle) && item.norm_id
+                    ? `https://www.bcn.cl/leychile/navegar?idNorma=${encodeURIComponent(String(item.norm_id))}`
+                    : null;
                 const externalUrl =
                   typeof item.url === "string"
                     ? item.url
                     : typeof item.link === "string"
                       ? item.link
-                      : null;
+                      : bcnFallback;
 
                 return (
                   <div key={idx} className="py-2.5 text-[11px]">
@@ -764,6 +1006,10 @@ export function ExplorePanel({
                 );
               })}
             </div>
+          ) : (
+            <p className="mt-2 text-[11px] text-stone-500">
+              Sin registros encontrados para este criterio.
+            </p>
           )}
         </details>
       )}
@@ -911,6 +1157,67 @@ export function ExplorePanel({
           </div>
         )}
       </div>
+
+      {/* Firecrawl PRC URL / PDF Extractor */}
+      <details className="group border-t border-stone-200/80 pt-3.5">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-stone-900 [&::-webkit-details-marker]:hidden">
+          <div className="flex items-center gap-1.5">
+            <FileText className="h-3.5 w-3.5 text-stone-500" />
+            <span>Importar PRC desde URL / PDF</span>
+          </div>
+          <ChevronDown className="h-3.5 w-3.5 text-stone-400 transition-transform duration-150 group-open:rotate-180" />
+        </summary>
+
+        <form onSubmit={handleExtractPrc} className="mt-2.5 space-y-2">
+          <input
+            type="url"
+            value={prcUrl}
+            onChange={(e) => setPrcUrl(e.target.value)}
+            placeholder="https://.../ordenanza-prc.pdf"
+            className="w-full rounded-md border border-stone-200/90 bg-[#FAF8F5] px-2.5 py-1.5 text-xs text-stone-900 placeholder-stone-400 outline-none focus:border-[#C2593F] focus:bg-white"
+          />
+          <button
+            type="submit"
+            disabled={prcLoading || !prcUrl.trim()}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-[11px] font-medium text-stone-700 transition-colors hover:border-[#C2593F]/40 hover:bg-[#FAF8F5] disabled:opacity-50"
+          >
+            {prcLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C2593F]" />}
+            Extraer parámetros con Firecrawl + IA
+          </button>
+        </form>
+
+        {prcResult && (
+          <div className="mt-2.5 rounded-lg border border-stone-200 bg-[#FAF8F5] p-3 text-[11px]">
+            {!prcResult.ok ? (
+              <p className="text-amber-800">{prcResult.error || "No se pudo extraer la URL."}</p>
+            ) : (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-[#9F412A]">
+                  <span>{prcResult.extracted?.prcZone || "Ordenanza PRC"}</span>
+                  {prcResult.extracted?.commune && <span>{prcResult.extracted.commune}</span>}
+                </div>
+                {prcResult.extracted?.summary && (
+                  <p className="leading-relaxed text-stone-700">{prcResult.extracted.summary}</p>
+                )}
+                <div className="grid grid-cols-2 gap-1.5 pt-1 font-mono text-[10px] text-stone-700">
+                  <div>
+                    Pisos: <strong>{prcResult.extracted?.maxFloors ?? "—"}</strong>
+                  </div>
+                  <div>
+                    Altura: <strong>{prcResult.extracted?.maxHeightM ? `${prcResult.extracted.maxHeightM}m` : "—"}</strong>
+                  </div>
+                  <div>
+                    Constructib.: <strong>{prcResult.extracted?.floorAreaRatio ?? "—"}</strong>
+                  </div>
+                  <div>
+                    Ocupación: <strong>{prcResult.extracted?.occupancyMaxPct ? `${prcResult.extracted.occupancyMaxPct}%` : "—"}</strong>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </details>
     </div>
   );
 }

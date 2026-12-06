@@ -368,9 +368,7 @@ export function splitMergedGlbBuildings(root: THREE.Group): BuildingMetadata[] {
     // onto the true OSM Plaza Ñuñoa Sur footprint (X≈460, Z≈3802, 68m × 104m)
     const origBox = new THREE.Box3().setFromObject(plazaNunoaObj);
     const origSize = new THREE.Vector3();
-    const origCenter = new THREE.Vector3();
     origBox.getSize(origSize);
-    origBox.getCenter(origCenter);
 
     const targetCenterX = 460;
     const targetCenterZ = 3802;

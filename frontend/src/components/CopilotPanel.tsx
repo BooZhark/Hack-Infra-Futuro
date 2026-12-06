@@ -1,46 +1,129 @@
-import { useState } from "react";
-import { ArrowUpRight, Loader2, MessagesSquare, Send, Volume2 } from "lucide-react";
-import { CopilotMessage, LayerType, ZoneCatalogEntry } from "../types";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ArrowUpRight,
+  Loader2,
+  MessagesSquare,
+  Send,
+  SlidersHorizontal,
+  Volume2,
+} from "lucide-react";
+import {
+  CopilotMessage,
+  CopilotSuggestedSimulation,
+  LayerType,
+  QuadrantId,
+  SelectedBuildingInfo,
+  SiiPropertyData,
+  SimulationPreviewState,
+  ZoneCatalogEntry,
+} from "../types";
+import { getCommuneName } from "../utils/formatters";
+import { isParkId } from "../utils/glbProcessor";
 
 interface CopilotPanelProps {
+  quadrantId: QuadrantId;
   selectedZone: ZoneCatalogEntry;
+  selectedBuilding: SelectedBuildingInfo | null;
+  simulationPreview: SimulationPreviewState | null;
+  activeSiiProp: SiiPropertyData | null;
   availableMeshNames: string[];
+  elevenlabsConfigured?: boolean;
   onHighlightZones: (ids: string[], suggestedLayer?: LayerType) => void;
+  onFlyTo?: (targetId: string) => void;
+  onSetSunHour?: (hour: number) => void;
+  onApplySimulation?: (sim: CopilotSuggestedSimulation) => void;
 }
 
-const QUICK_PROMPTS = [
+const LAS_CONDES_PROMPTS = [
   {
     tag: "PRC · Isidora",
     query:
       "¿Qué permite construir el PRC en Isidora Goyenechea y cuál es la excepción gastronómica?",
   },
   {
-    tag: "SII · Avalúos",
-    query: "¿Dónde están las zonas con mayor avalúo UF/m² en este cuadrante?",
+    tag: "Sombra · 17:00",
+    query: "¿Cómo afecta la sombra a las 17:00 sobre Plaza Perú desde Don Carlos?",
   },
   {
-    tag: "Sombra · Plaza Perú",
-    query: "¿Cómo protegemos Plaza Perú de conos de sombra en Don Carlos?",
+    tag: "Simular · 12P",
+    query: "Simula un proyecto residencial de 12 pisos aquí y dime qué opinan los vecinos.",
   },
   {
     tag: "Legal · CGR",
-    query: "¿Qué normas de Ley Chile y Contraloría aplican a permisos en El Golf?",
+    query: "¿Qué artículos de la LGUC y dictámenes de Contraloría aplican a edificios preexistentes?",
+  },
+];
+
+const NUNOA_PROMPTS = [
+  {
+    tag: "Mod. 18 · Irarrázaval",
+    query: "¿Cuál es el tope de altura de la Modificación 18 en Av. Irarrázaval y qué usos admite?",
+  },
+  {
+    tag: "Sombra · 17:00",
+    query: "¿Cómo proyecta sombra a las 17:00 sobre Plaza Ñuñoa y el barrio Dublé Almeyda?",
+  },
+  {
+    tag: "Simular · 8P",
+    query: "Simula un proyecto mixto de 8 pisos aquí y revisa las prioridades vecinales.",
+  },
+  {
+    tag: "Legal · CGR",
+    query: "¿Qué normas de Ley Chile y Contraloría aplican a permisos en Plaza Ñuñoa?",
   },
 ];
 
 export function CopilotPanel({
+  quadrantId,
   selectedZone,
+  selectedBuilding,
+  simulationPreview,
+  activeSiiProp,
   availableMeshNames,
+  elevenlabsConfigured = false,
   onHighlightZones,
+  onFlyTo,
+  onSetSunHour,
+  onApplySimulation,
 }: CopilotPanelProps) {
   const [question, setQuestion] = useState("");
   const [loading, setLoading] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [messages, setMessages] = useState<CopilotMessage[]>([]);
+  const activeAudioRef = useRef<HTMLAudioElement | null>(null);
+  const activeAudioUrlRef = useRef<string | null>(null);
+
+  const quickPrompts = quadrantId === "nunoa" ? NUNOA_PROMPTS : LAS_CONDES_PROMPTS;
+
+  const stopSpeaking = useCallback(() => {
+    if (activeAudioRef.current) {
+      activeAudioRef.current.onended = null;
+      activeAudioRef.current.onerror = null;
+      activeAudioRef.current.pause();
+      activeAudioRef.current = null;
+    }
+    if (activeAudioUrlRef.current) {
+      URL.revokeObjectURL(activeAudioUrlRef.current);
+      activeAudioUrlRef.current = null;
+    }
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeakingId(null);
+  }, []);
+
+  useEffect(() => {
+    return () => stopSpeaking();
+  }, [stopSpeaking]);
 
   async function askQuestion(textToAsk: string) {
     const clean = textToAsk.trim();
     if (!clean || loading) return;
+
+    const historyPayload = messages.slice(-4).map((m) => ({
+      role: m.role,
+      text: m.text,
+    }));
 
     const userMsg: CopilotMessage = {
       id: `u-${Date.now()}`,
@@ -57,11 +140,48 @@ export function CopilotPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           question: clean,
+          quadrantId,
           selectedZoneId: selectedZone.id,
           availableMeshNames,
+          selectedBuilding:
+            selectedBuilding && !isParkId(selectedBuilding.buildingId)
+              ? {
+                  buildingId: selectedBuilding.buildingId,
+                  displayName: selectedBuilding.displayName,
+                  realHeightM: selectedBuilding.realHeightM,
+                  estimatedFloors: selectedBuilding.estimatedFloors,
+                  footprintM2: selectedBuilding.footprintM2,
+                  isVacantLot: selectedBuilding.isVacantLot,
+                }
+              : null,
+          simulationState: simulationPreview?.active ? simulationPreview : null,
+          siiSummary: activeSiiProp
+            ? {
+                rol: activeSiiProp.rol,
+                address: activeSiiProp.address,
+                landUse: activeSiiProp.land_use,
+                appraisalTotal: activeSiiProp.appraisal_total,
+                landArea: activeSiiProp.land_area,
+                unitValue: activeSiiProp.homogeneous_area?.unit_value,
+              }
+            : null,
+          history: historyPayload,
         }),
       });
       const data = await res.json();
+
+      const appliedActions: string[] = [];
+      if (typeof data.suggestedSunHour === "number" && onSetSunHour) {
+        onSetSunHour(data.suggestedSunHour);
+        const h = Math.floor(data.suggestedSunHour);
+        const m = Math.round((data.suggestedSunHour - h) * 60);
+        appliedActions.push(`Sol ${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`);
+      }
+      if (typeof data.flyToId === "string" && data.flyToId && onFlyTo) {
+        onFlyTo(data.flyToId);
+        appliedActions.push("Enfoque 3D");
+      }
+
       const assistantMsg: CopilotMessage = {
         id: `a-${Date.now()}`,
         role: "assistant",
@@ -71,6 +191,8 @@ export function CopilotPanel({
         sources: data.sources || [],
         mode: data.mode,
         cromaLiveUsed: data.cromaLiveUsed,
+        suggestedSimulation: data.suggestedSimulation,
+        ...(appliedActions.length > 0 ? { appliedActions } : {}),
       };
       setMessages((prev) => [...prev, assistantMsg]);
 
@@ -93,33 +215,35 @@ export function CopilotPanel({
 
   async function speakText(msg: CopilotMessage) {
     if (speakingId === msg.id) {
-      window.speechSynthesis?.cancel();
-      setSpeakingId(null);
+      stopSpeaking();
       return;
     }
 
+    stopSpeaking();
     setSpeakingId(msg.id);
-    try {
-      const res = await fetch("/api/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: msg.text }),
-      });
+    if (elevenlabsConfigured) {
+      try {
+        const res = await fetch("/api/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: msg.text }),
+        });
 
-      const contentType = res.headers.get("content-type") || "";
-      if (res.ok && contentType.includes("audio/")) {
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        const audio = new Audio(url);
-        audio.onended = () => {
-          setSpeakingId(null);
-          URL.revokeObjectURL(url);
-        };
-        await audio.play();
-        return;
+        const contentType = res.headers.get("content-type") || "";
+        if (res.ok && contentType.includes("audio/")) {
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const audio = new Audio(url);
+          activeAudioRef.current = audio;
+          activeAudioUrlRef.current = url;
+          audio.onended = () => stopSpeaking();
+          audio.onerror = () => stopSpeaking();
+          await audio.play();
+          return;
+        }
+      } catch {
+        // Fall through to Web Speech API
       }
-    } catch {
-      // Fall through to Web Speech API
     }
 
     if ("speechSynthesis" in window) {
@@ -135,7 +259,7 @@ export function CopilotPanel({
     }
   }
 
-  const communeName = selectedZone.quadrant === "nunoa" ? "Ñuñoa" : "Las Condes";
+  const communeName = getCommuneName(selectedZone.quadrant || quadrantId);
 
   const chatInputForm = (
     <form
@@ -172,7 +296,8 @@ export function CopilotPanel({
               <span>¿Qué quieres saber de {selectedZone.name}?</span>
             </div>
             <p className="mt-1 text-[11px] leading-relaxed text-stone-500">
-              Cruzo el PRC de {communeName}, dictámenes y Ley Chile e ilumino las manzanas clave en el mapa 3D.
+              Cruzo el PRC de {communeName}, Ley Chile, Contraloría y aportes vecinales; también
+              puedo mover el sol o cargar una simulación en el 3D.
             </p>
           </div>
 
@@ -183,7 +308,7 @@ export function CopilotPanel({
               Ideas para empezar
             </div>
             <div className="divide-y divide-stone-200/70 border-y border-stone-200/70">
-              {QUICK_PROMPTS.map((item) => (
+              {quickPrompts.map((item) => (
                 <button
                   key={item.tag}
                   type="button"
@@ -209,7 +334,7 @@ export function CopilotPanel({
           {/* Compact quick prompts strip + reset during active conversation */}
           <div className="flex shrink-0 items-center justify-between gap-2">
             <div className="flex min-w-0 gap-1.5 overflow-x-auto pb-0.5">
-              {QUICK_PROMPTS.map((item) => (
+              {quickPrompts.map((item) => (
                 <button
                   key={item.tag}
                   type="button"
@@ -241,9 +366,19 @@ export function CopilotPanel({
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 font-mono text-[10px] font-medium uppercase tracking-wider text-stone-500">
-                    {msg.role === "user" ? "Tú" : "Copiloto"}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-[10px] font-medium uppercase tracking-wider text-stone-500">
+                      {msg.role === "user" ? "Tú" : "Copiloto"}
+                    </span>
+                    {msg.appliedActions?.map((act) => (
+                      <span
+                        key={act}
+                        className="rounded bg-amber-50 px-1.5 py-0.5 font-mono text-[9px] font-medium text-amber-800"
+                      >
+                        {act}
+                      </span>
+                    ))}
+                  </div>
 
                   {msg.role === "assistant" && (
                     <button
@@ -258,6 +393,18 @@ export function CopilotPanel({
                 </div>
 
                 <p className="mt-1.5 leading-relaxed text-stone-800">{msg.text}</p>
+
+                {msg.suggestedSimulation && onApplySimulation && (
+                  <button
+                    type="button"
+                    onClick={() => onApplySimulation(msg.suggestedSimulation!)}
+                    className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-medium text-emerald-800 transition-colors hover:bg-emerald-100"
+                  >
+                    <SlidersHorizontal className="h-3 w-3" />
+                    Simular en 3D ({msg.suggestedSimulation.floors}P
+                    {msg.suggestedSimulation.landUse ? ` · ${msg.suggestedSimulation.landUse}` : ""}) →
+                  </button>
+                )}
 
                 {msg.keyTakeaways && msg.keyTakeaways.length > 0 && (
                   <ul className="mt-2.5 space-y-1 border-t border-stone-100 pt-2 text-[11px] text-stone-700">

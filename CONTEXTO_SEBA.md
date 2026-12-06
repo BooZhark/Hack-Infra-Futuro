@@ -1,4 +1,4 @@
-# URBE 3D — Contexto Completo y Guía de Pitch para Seba
+# Trazo — Contexto Completo y Guía de Pitch para Seba
 
 **Evento:** Hack Infra Futuro 2026 (UDD, Las Condes)  
 **Track:** `01 · Sociedad, Ciudades y Territorio` (Sponsor: **CChC**)  
@@ -7,14 +7,14 @@
 
 ---
 
-## 1. Propósito claro de URBE 3D (el "Puente CChC")
+## 1. Propósito claro de Trazo (el "Puente CChC")
 
-**URBE 3D** es un **Simulador de Potencial Urbano e Impacto en el Barrio** que actúa como **puente visual entre inmobiliarias/arquitectos, municipios y vecinos**.
+**Trazo** es un **Simulador de Potencial Urbano e Impacto en el Barrio** que actúa como **puente visual entre inmobiliarias/arquitectos, municipios y vecinos**.
 
 - **El dolor real que resuelve:**
   1. Para **evaluar un terreno o un paño subutilizado** en Chile, un arquitecto o desarrollador debe cruzar 4 fuentes desconectadas: SII (rol/avalúo), Ley Chile / Contraloría, ordenanzas municipales PDF (PRC / DOM) y la realidad física del barrio.
   2. Cuando un proyecto se presenta a **municipios y vecinos**, nadie entiende alturas reales, sombras ni carga vial hasta que el conflicto ya está judicializado ("permisología" y rechazo binario de *sí / no*).
-- **Cómo responde URBE 3D:**
+- **Cómo responde Trazo:**
   - Ordena toda esa data dispersa sobre un **gemelo 3D real** del barrio.
   - Muestra al instante si un predio tiene **potencial constructivo disponible** (`Potencial +XP`), si ya está **consolidado** o si es **preexistente sobre PRC vigente** (Art. 62 LGUC, útil como contexto urbano).
   - Permite **marcar un terreno libre (`Terreno`) o elegir cualquier predio**, simular un edificio nuevo en 3D, optimizarlo con **Mistral AI** para cumplir el PRC, medir **sombras reales en Santiago (08:00–19:00)**, **impacto vial (IMIV)** y recoger **prioridades vecinales con contexto**.
@@ -61,13 +61,13 @@ La app tiene ahora una **estética arquitectónica cálida de día** (maqueta li
 
 ### Láminas (máximo 5–6 slides limpias)
 1. **Slide 1 — Portada (10s):**  
-   - **URBE 3D** — *Simulador de potencial urbano e impacto en el barrio*.  
+   - **Trazo** — *Simulador de potencial urbano e impacto en el barrio*.  
    - Visual: Captura limpia o render diurno de Plaza Perú / Plaza Ñuñoa sobre fondo `#F6F5F1` con detalle terracota `#C2593F`.
 2. **Slide 2 — El Problema (25s):**  
    - *"Evaluar un predio o proyecto obliga a cruzar fuentes desconectadas: SII, Ley Chile, Contraloría y PDFs ilegibles del Plan Regulador."*  
    - *"Y cuando llega al barrio, la participación se reduce a un 'sí o no' sin entender alturas, sombras ni mitigaciones."*
 3. **Slide 3 — La Solución: El Puente CChC (20s):**  
-   - **URBE 3D** unifica normativa, datos reales y contexto 3D en un mismo idioma visual para **inmobiliarias/arquitectos, municipios y vecinos**.
+   - **Trazo** unifica normativa, datos reales y contexto 3D en un mismo idioma visual para **inmobiliarias/arquitectos, municipios y vecinos**.
 4. **Slide 4 — Demo en Vivo (90s) *(ver guion abajo)*.**
 5. **Slide 5 — Tecnología y Datos Reales (20s):**  
    - Modelos 3D reales (`El Golf` + `Plaza Ñuñoa`) + **Croma API** (SII, Ley Chile, Contraloría) + **Firecrawl** (Ordenanzas DOM/PRC) + **Mistral AI** (optimizador de cabida y Copiloto).

@@ -1,15 +1,21 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  Handshake,
   Loader2,
   Ruler,
   SlidersHorizontal,
+  Volume2,
   Wand2,
   XCircle,
 } from "lucide-react";
 import {
+  ConsensusAnalysis,
+  ExternalSimOverride,
   LandUseType,
+  OptimizationScenario,
+  OptimizationSuggestion,
   SelectedBuildingInfo,
   SimulationOutput,
   SimulationPreviewState,
@@ -20,23 +26,19 @@ import { isParkId } from "../utils/glbProcessor";
 interface SimulatorPanelProps {
   selectedZone: ZoneCatalogEntry;
   selectedBuilding: SelectedBuildingInfo | null;
+  externalSimOverride?: ExternalSimOverride | null;
+  elevenlabsConfigured?: boolean;
+  feedbackCount?: number;
   onSelectZone: (zoneId: string) => void;
   onSimulationUpdate: (preview: SimulationPreviewState) => void;
-}
-
-interface OptimizationSuggestion {
-  recommendedZoneId: string;
-  recommendedFloors: number;
-  recommendedCoveragePct: number;
-  recommendedLandUse: LandUseType;
-  recommendedGroundFloorCommerce: boolean;
-  explanation: string;
-  mode: "llm" | "deterministic";
 }
 
 export function SimulatorPanel({
   selectedZone,
   selectedBuilding,
+  externalSimOverride,
+  elevenlabsConfigured = false,
+  feedbackCount = 0,
   onSelectZone,
   onSimulationUpdate,
 }: SimulatorPanelProps) {
@@ -51,14 +53,101 @@ export function SimulatorPanel({
   const [groundFloorCommerce, setGroundFloorCommerce] = useState(true);
   const [result, setResult] = useState<SimulationOutput | null>(null);
   const [optLoading, setOptLoading] = useState(false);
+  const [optError, setOptError] = useState<string | null>(null);
   const [optimization, setOptimization] = useState<OptimizationSuggestion | null>(null);
+
+  const [consensusLoading, setConsensusLoading] = useState(false);
+  const [consensusError, setConsensusError] = useState<string | null>(null);
+  const [consensus, setConsensus] = useState<ConsensusAnalysis | null>(null);
+  const [speakingPitch, setSpeakingPitch] = useState(false);
+
+  const pendingOptimizationRef = useRef<{
+    zoneId: string;
+    floors?: number;
+    coveragePct?: number;
+    landUse?: LandUseType;
+    groundFloorCommerce?: boolean;
+    lotAreaM2?: number;
+  } | null>(null);
+  const lastAppliedOverrideNonceRef = useRef<number>(0);
+  const activeAudioRef = useRef<HTMLAudioElement | null>(null);
+  const activeAudioUrlRef = useRef<string | null>(null);
+
+  const stopSpeech = useCallback(() => {
+    if (activeAudioRef.current) {
+      activeAudioRef.current.onended = null;
+      activeAudioRef.current.onerror = null;
+      activeAudioRef.current.pause();
+      activeAudioRef.current = null;
+    }
+    if (activeAudioUrlRef.current) {
+      URL.revokeObjectURL(activeAudioUrlRef.current);
+      activeAudioUrlRef.current = null;
+    }
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeakingPitch(false);
+  }, []);
+
+  useEffect(() => {
+    return () => stopSpeech();
+  }, [stopSpeech]);
 
   useEffect(() => {
     setOptimization(null);
-  }, [selectedZone.id, floors, landUse, coveragePct, groundFloorCommerce]);
+    setOptError(null);
+    setConsensus(null);
+    setConsensusError(null);
+    stopSpeech();
+  }, [
+    selectedZone.id,
+    floors,
+    landUse,
+    coveragePct,
+    groundFloorCommerce,
+    lotAreaM2,
+    feedbackCount,
+    stopSpeech,
+  ]);
+
+  // Apply external overrides (e.g. from Explore SII handoff or Copilot suggestedSimulation)
+  useEffect(() => {
+    if (!externalSimOverride || externalSimOverride.nonce === lastAppliedOverrideNonceRef.current) {
+      return;
+    }
+    lastAppliedOverrideNonceRef.current = externalSimOverride.nonce;
+
+    const targetZoneId = externalSimOverride.zoneId || selectedZone.id;
+    if (targetZoneId !== selectedZone.id) {
+      pendingOptimizationRef.current = {
+        zoneId: targetZoneId,
+        floors: externalSimOverride.floors,
+        coveragePct: externalSimOverride.coveragePct,
+        landUse: externalSimOverride.landUse,
+        groundFloorCommerce: externalSimOverride.groundFloorCommerce,
+        lotAreaM2: externalSimOverride.lotAreaM2,
+      };
+      onSelectZone(targetZoneId);
+      return;
+    }
+
+    if (typeof externalSimOverride.floors === "number") setFloors(externalSimOverride.floors);
+    if (typeof externalSimOverride.coveragePct === "number") {
+      setCoveragePct(externalSimOverride.coveragePct);
+    }
+    if (externalSimOverride.landUse) setLandUse(externalSimOverride.landUse);
+    if (typeof externalSimOverride.groundFloorCommerce === "boolean") {
+      setGroundFloorCommerce(externalSimOverride.groundFloorCommerce);
+    }
+    if (typeof externalSimOverride.lotAreaM2 === "number") {
+      setLotAreaM2(externalSimOverride.lotAreaM2);
+    }
+  }, [externalSimOverride, selectedZone.id, onSelectZone]);
 
   async function handleOptimize() {
     setOptLoading(true);
+    setOptError(null);
     try {
       const res = await fetch("/api/optimize", {
         method: "POST",
@@ -75,16 +164,139 @@ export function SimulatorPanel({
       const data = (await res.json()) as {
         ok: boolean;
         optimization?: OptimizationSuggestion;
+        error?: string;
       };
       if (data.ok && data.optimization) {
         setOptimization(data.optimization);
+      } else {
+        setOptError(data.error || "No se pudo calcular la optimización.");
       }
+    } catch {
+      setOptError("Error de conexión al calcular optimización.");
     } finally {
       setOptLoading(false);
     }
   }
 
+  async function handleConsensusAnalysis() {
+    if (consensusLoading) return;
+    setConsensusLoading(true);
+    setConsensusError(null);
+    try {
+      const res = await fetch("/api/consensus", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          zoneId: selectedZone.id,
+          floors,
+          landUse,
+          groundFloorCommerce,
+          lotAreaM2,
+          coveragePct,
+          buildingName:
+            selectedBuilding && !isParkId(selectedBuilding.buildingId)
+              ? selectedBuilding.displayName
+              : undefined,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok: boolean;
+        consensus?: ConsensusAnalysis;
+        error?: string;
+      };
+      if (data.ok && data.consensus) {
+        setConsensus(data.consensus);
+      } else {
+        setConsensusError(data.error || "No se pudo analizar fricción vecinal.");
+      }
+    } catch {
+      setConsensusError("Error de conexión al evaluar acuerdos tempranos.");
+    } finally {
+      setConsensusLoading(false);
+    }
+  }
+
+  async function speakCitizenPitch(text: string) {
+    if (speakingPitch) {
+      stopSpeech();
+      return;
+    }
+    stopSpeech();
+    setSpeakingPitch(true);
+    if (elevenlabsConfigured) {
+      try {
+        const res = await fetch("/api/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text }),
+        });
+        const ct = res.headers.get("content-type") || "";
+        if (res.ok && ct.includes("audio/")) {
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const audio = new Audio(url);
+          activeAudioRef.current = audio;
+          activeAudioUrlRef.current = url;
+          audio.onended = () => stopSpeech();
+          audio.onerror = () => stopSpeech();
+          await audio.play();
+          return;
+        }
+      } catch {
+        // fallback to Web Speech API
+      }
+    }
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = "es-CL";
+      utter.rate = 1.03;
+      utter.onend = () => setSpeakingPitch(false);
+      utter.onerror = () => setSpeakingPitch(false);
+      window.speechSynthesis.speak(utter);
+    } else {
+      setSpeakingPitch(false);
+    }
+  }
+
+  function applyScenario(sc: {
+    recommendedZoneId: string;
+    recommendedFloors: number;
+    recommendedCoveragePct: number;
+    recommendedLandUse: LandUseType;
+    recommendedGroundFloorCommerce: boolean;
+  }) {
+    if (sc.recommendedZoneId !== selectedZone.id) {
+      pendingOptimizationRef.current = {
+        zoneId: sc.recommendedZoneId,
+        floors: sc.recommendedFloors,
+        coveragePct: sc.recommendedCoveragePct,
+        landUse: sc.recommendedLandUse,
+        groundFloorCommerce: sc.recommendedGroundFloorCommerce,
+      };
+      onSelectZone(sc.recommendedZoneId);
+    } else {
+      setFloors(sc.recommendedFloors);
+      setCoveragePct(sc.recommendedCoveragePct);
+      setLandUse(sc.recommendedLandUse);
+      setGroundFloorCommerce(sc.recommendedGroundFloorCommerce);
+    }
+    setOptimization(null);
+  }
+
   useEffect(() => {
+    const pending = pendingOptimizationRef.current;
+    if (pending && pending.zoneId === selectedZone.id) {
+      pendingOptimizationRef.current = null;
+      if (typeof pending.floors === "number") setFloors(pending.floors);
+      if (typeof pending.coveragePct === "number") setCoveragePct(pending.coveragePct);
+      if (pending.landUse) setLandUse(pending.landUse);
+      if (typeof pending.groundFloorCommerce === "boolean") {
+        setGroundFloorCommerce(pending.groundFloorCommerce);
+      }
+      if (typeof pending.lotAreaM2 === "number") setLotAreaM2(pending.lotAreaM2);
+      return;
+    }
     setFloors(isParkId(selectedZone.id) ? 4 : Math.max(4, selectedZone.currentFloors));
     setLandUse(
       selectedZone.allowedUses[0] === "area_verde" ? "mixto" : selectedZone.allowedUses[0] || "mixto"
@@ -109,13 +321,15 @@ export function SimulatorPanel({
     selectedZone.maxFloors,
   ]);
 
+  // Debounced simulation call to avoid spamming backend during slider drag
   useEffect(() => {
-    let cancelled = false;
-    async function run() {
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
       try {
         const res = await fetch("/api/simulate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({
             zoneId: selectedZone.id,
             floors,
@@ -126,7 +340,7 @@ export function SimulatorPanel({
           }),
         });
         const data = (await res.json()) as { ok: boolean; simulation?: SimulationOutput };
-        if (!cancelled && data.ok && data.simulation) {
+        if (!controller.signal.aborted && data.ok && data.simulation) {
           setResult(data.simulation);
           onSimulationUpdate({
             active: true,
@@ -138,12 +352,13 @@ export function SimulatorPanel({
           });
         }
       } catch {
-        // Keep last preview
+        // Aborted or network offline: keep last preview
       }
-    }
-    run();
+    }, 120);
+
     return () => {
-      cancelled = true;
+      clearTimeout(timer);
+      controller.abort();
     };
   }, [
     selectedZone.id,
@@ -186,6 +401,32 @@ export function SimulatorPanel({
       : result?.status === "warning"
         ? "bg-amber-500"
         : "bg-emerald-500";
+
+  const scenarios: OptimizationScenario[] =
+    optimization?.scenarios && optimization.scenarios.length > 0
+      ? optimization.scenarios
+      : optimization
+        ? [
+            {
+              id: "max_yield",
+              label: "Cabida Óptima",
+              subtitle: "Cumple normativa PRC vigente",
+              recommendedZoneId: optimization.recommendedZoneId,
+              recommendedFloors: optimization.recommendedFloors,
+              recommendedCoveragePct: optimization.recommendedCoveragePct,
+              recommendedLandUse: optimization.recommendedLandUse,
+              recommendedGroundFloorCommerce: optimization.recommendedGroundFloorCommerce,
+              builtAreaM2: Math.round(
+                optimization.recommendedFloors *
+                  lotAreaM2 *
+                  (optimization.recommendedCoveragePct / 100)
+              ),
+              shadowRisk: optimization.recommendedFloors >= 18 ? "Alto" : "Moderado",
+              requiresImiv: false,
+              status: "compliant",
+            },
+          ]
+        : [];
 
   return (
     <div className="space-y-5">
@@ -260,7 +501,7 @@ export function SimulatorPanel({
               value={floors}
               onChange={(e) => setFloors(Number(e.target.value))}
               aria-label="Altura propuesta en pisos"
-              className="urbe-slider mt-2 w-full"
+              className="trazo-slider mt-2 w-full"
             />
             {maxCapFloors > 0 && (
               <div className="mt-2">
@@ -319,7 +560,7 @@ export function SimulatorPanel({
               value={coveragePct}
               onChange={(e) => setCoveragePct(Number(e.target.value))}
               aria-label="Porcentaje de ocupación primer piso"
-              className="urbe-slider mt-2 w-full"
+              className="trazo-slider mt-2 w-full"
             />
           </div>
 
@@ -371,37 +612,62 @@ export function SimulatorPanel({
             )}
           </div>
 
+          {optError && (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+              {optError}
+            </p>
+          )}
+
           {optimization && (
             <div className="rounded-lg border border-[#C2593F]/25 bg-[#FDF8F6] p-3.5 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 font-semibold text-[#9F412A]">
                   <Wand2 className="h-3.5 w-3.5 text-[#C2593F]" />
-                  Cabida Óptima
+                  Escenarios de Cabida Óptima
                 </span>
-                <span className="font-mono text-[10px] tabular-nums text-emerald-700">
-                  {optimization.recommendedFloors}P · {optimization.recommendedCoveragePct}% ocup.
+                <span className="font-mono text-[10px] text-stone-500">
+                  {optimization.mode === "llm" ? "IA Mistral" : "Cálculo PRC"}
                 </span>
               </div>
               <p className="mt-1.5 text-[11px] leading-relaxed text-stone-700">
                 {optimization.explanation}
               </p>
-              <button
-                type="button"
-                onClick={() => {
-                  if (optimization.recommendedZoneId !== selectedZone.id) {
-                    onSelectZone(optimization.recommendedZoneId);
-                  }
-                  setFloors(optimization.recommendedFloors);
-                  setCoveragePct(optimization.recommendedCoveragePct);
-                  setLandUse(optimization.recommendedLandUse);
-                  setGroundFloorCommerce(optimization.recommendedGroundFloorCommerce);
-                  setOptimization(null);
-                }}
-                className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white transition-[background-color,transform] duration-150 hover:bg-emerald-700 active:scale-[0.98]"
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                Aplicar al modelo 3D
-              </button>
+
+              <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {scenarios.map((sc) => (
+                  <div
+                    key={sc.id}
+                    className="flex flex-col justify-between rounded-lg border border-stone-200/90 bg-white p-2.5"
+                  >
+                    <div>
+                      <div className="text-[11px] font-semibold text-stone-900">{sc.label}</div>
+                      <div className="mt-0.5 text-[10px] text-stone-500">{sc.subtitle}</div>
+                      <div className="mt-2 space-y-0.5 font-mono text-[10px] tabular-nums text-stone-700">
+                        <div>
+                          <strong className="text-stone-900">{sc.recommendedFloors}P</strong> ·{" "}
+                          {sc.recommendedCoveragePct}% ocup.
+                        </div>
+                        <div>{sc.builtAreaM2.toLocaleString("es-CL")} m² edif.</div>
+                        <div className="text-stone-500">
+                          Sombra {sc.shadowRisk} · {sc.requiresImiv ? "Con IMIV" : "Sin IMIV"}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => applyScenario(sc)}
+                      className={`mt-2.5 flex w-full items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[10px] font-semibold text-white transition-colors active:scale-[0.98] ${
+                        sc.id === "neighborhood_consensus"
+                          ? "bg-[#C2593F] hover:bg-[#A84931]"
+                          : "bg-emerald-600 hover:bg-emerald-700"
+                      }`}
+                    >
+                      <CheckCircle2 className="h-3 w-3" />
+                      Aplicar al 3D
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
@@ -432,7 +698,7 @@ export function SimulatorPanel({
             ))}
           </div>
 
-          {/* Neighborhood Impact */}
+          {/* Neighborhood Impact + Early Social Agreements */}
           <div className="border-t border-stone-200/80 pt-4">
             <h4 className="font-mono text-[10px] font-medium uppercase tracking-wider text-stone-400">
               Impacto en el Barrio
@@ -465,6 +731,101 @@ export function SimulatorPanel({
                 </li>
               ))}
             </ul>
+
+            {/* Early Agreements (Simulador <-> Vecinos AI Bridge) */}
+            <div className="mt-4 border-t border-stone-200/70 pt-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-stone-900">
+                  <Handshake className="h-3.5 w-3.5 text-[#C2593F]" />
+                  <span>Acuerdos Tempranos</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleConsensusAnalysis}
+                  disabled={consensusLoading}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#C2593F]/30 bg-[#FDF8F6] px-2.5 py-1 text-[11px] font-medium text-[#9F412A] transition-colors hover:bg-[#F9EFEA] disabled:opacity-50"
+                >
+                  {consensusLoading && <Loader2 className="h-3 w-3 animate-spin" />}
+                  Evaluar fricción vecinal
+                </button>
+              </div>
+
+              {consensusError && (
+                <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">
+                  {consensusError}
+                </p>
+              )}
+
+              {consensus && (
+                <div className="mt-2.5 space-y-2 rounded-lg border border-stone-200/80 bg-[#FAF8F5] p-3 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[10px] text-stone-500">
+                      Basado en {consensus.feedbackCountAnalyzed} aportes
+                    </span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                        consensus.frictionLevel === "Alto"
+                          ? "bg-red-100 text-red-700"
+                          : consensus.frictionLevel === "Moderado"
+                            ? "bg-amber-100 text-amber-800"
+                            : "bg-emerald-100 text-emerald-800"
+                      }`}
+                    >
+                      Fricción {consensus.frictionLevel}
+                    </span>
+                  </div>
+
+                  <p className="font-medium leading-relaxed text-stone-800">{consensus.summary}</p>
+
+                  {consensus.tensionPoints.length > 0 && (
+                    <div className="space-y-1 border-t border-stone-200/70 pt-2">
+                      <div className="font-mono text-[10px] uppercase tracking-wider text-stone-400">
+                        Puntos de tensión
+                      </div>
+                      {consensus.tensionPoints.map((t, i) => (
+                        <p key={i} className="text-stone-600">
+                          • {t}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+
+                  {consensus.earlyAgreements.length > 0 && (
+                    <div className="space-y-1 border-t border-stone-200/70 pt-2">
+                      <div className="font-mono text-[10px] uppercase tracking-wider text-emerald-700">
+                        Mitigaciones negociables
+                      </div>
+                      {consensus.earlyAgreements.map((a, i) => (
+                        <p key={i} className="text-stone-700">
+                          — {a}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+
+                  {consensus.citizenPitch && (
+                    <div className="border-t border-stone-200/70 pt-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[10px] uppercase tracking-wider text-stone-400">
+                          Relato claro para vecinos
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => speakCitizenPitch(consensus.citizenPitch)}
+                          className="inline-flex items-center gap-1 rounded border border-stone-200 bg-white px-2 py-0.5 text-[10px] text-stone-700 transition-colors hover:border-[#C2593F]/40"
+                        >
+                          <Volume2 className="h-3 w-3 text-[#C2593F]" />
+                          {speakingPitch ? "Detener" : "Escuchar"}
+                        </button>
+                      </div>
+                      <p className="mt-1 italic leading-relaxed text-stone-600">
+                        &ldquo;{consensus.citizenPitch}&rdquo;
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </>
       )}

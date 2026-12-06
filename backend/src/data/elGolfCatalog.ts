@@ -437,6 +437,38 @@ export const ALL_ZONES: ZoneCatalogEntry[] = [
   ...NUNOA_ZONES,
 ];
 
+export const QUADRANT_CENTERS: Record<
+  QuadrantId,
+  { id: QuadrantId; name: string; centerLat: number; centerLon: number }
+> = {
+  las_condes: {
+    id: "las_condes",
+    name: "Plaza Perú / El Golf, Las Condes",
+    centerLat: -33.4147728,
+    centerLon: -70.5984844,
+  },
+  nunoa: {
+    id: "nunoa",
+    name: "Plaza Ñuñoa / Av. Irarrázaval, Ñuñoa",
+    centerLat: -33.456079,
+    centerLon: -70.5937115,
+  },
+};
+
+export function getZoneLatLon(zone: ZoneCatalogEntry): { lat: number; lon: number } {
+  const quadrant: QuadrantId = zone.quadrant === "nunoa" ? "nunoa" : "las_condes";
+  const center = QUADRANT_CENTERS[quadrant];
+  const [x, z] = zone.position3D;
+  const lat = Number((center.centerLat - (z * 20) / 111320).toFixed(7));
+  const lon = Number(
+    (
+      center.centerLon +
+      (x * 20) / (111320 * Math.cos((center.centerLat * Math.PI) / 180))
+    ).toFixed(7)
+  );
+  return { lat, lon };
+}
+
 export function getZonesByQuadrant(quadrant: QuadrantId = "las_condes"): ZoneCatalogEntry[] {
   return ALL_ZONES.filter((z) => z.quadrant === quadrant);
 }

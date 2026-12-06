@@ -17,6 +17,7 @@ import { SimulatorPanel } from "./components/SimulatorPanel";
 import { CopilotPanel } from "./components/CopilotPanel";
 import { ParticipationPanel } from "./components/ParticipationPanel";
 import {
+  ExternalSimOverride,
   FeedbackEntry,
   InspectorTab,
   IntegrationStatus,
@@ -24,10 +25,12 @@ import {
   QuadrantId,
   SelectedBuildingInfo,
   SelectionMode,
+  SiiPropertyData,
   SimulationPreviewState,
   ZoneCatalogEntry,
 } from "./types";
 import { isParkId } from "./utils/glbProcessor";
+import { formatSunHour } from "./utils/formatters";
 
 const LAYERS: Array<{ id: LayerType; label: string }> = [
   { id: "prc", label: "Normativa PRC" },
@@ -35,6 +38,31 @@ const LAYERS: Array<{ id: LayerType; label: string }> = [
   { id: "appraisal", label: "Avalúo SII" },
   { id: "participation", label: "Participación" },
 ];
+
+const DEFAULT_FALLBACK_ZONE: ZoneCatalogEntry = {
+  id: "manzana_isidora_norte",
+  name: "Manzana Isidora Norte",
+  streets: "Av. Isidora Goyenechea · Carmencita · Augusto Leguía Norte",
+  prcZone: "EAa+cm",
+  allowedUses: ["oficinas", "comercio", "mixto"],
+  maxFloors: 18,
+  maxHeightM: 64,
+  floorAreaRatio: 4.8,
+  occupancyMax: 0.6,
+  rasanteDeg: 70,
+  frontSetbackM: 5,
+  commerceIncentiveFloor: true,
+  gastronomySetbackException: true,
+  pedestrianOpeningM: 3,
+  summary: "Cargando catálogo urbano de El Golf...",
+  sampleSiiRol: { comuna: "Las Condes", block: 299, lot: 326 },
+  position3D: [-0.2, -4.6],
+  footprint3D: [7.6, 2.7],
+  currentFloors: 14,
+  estimatedAppraisalUfM2: 118,
+  category: "mixed",
+  cromaSearchHint: "plan regulador comunal Las Condes antejardín comercio",
+};
 
 export function App() {
   const [zones, setZones] = useState<ZoneCatalogEntry[]>([]);
@@ -45,6 +73,9 @@ export function App() {
     elevenlabs: false,
   });
   const [quadrantId, setQuadrantId] = useState<QuadrantId>("las_condes");
+  const [macroView, setMacroView] = useState<"none" | "rm" | "las_condes_comuna">("none");
+  const [selectedRmCommune, setSelectedRmCommune] = useState<string | null>(null);
+  const [selectedLasCondesSector, setSelectedLasCondesSector] = useState<string | null>(null);
   const [selectedZoneId, setSelectedZoneId] = useState("manzana_isidora_norte");
   const [selectedMeshName, setSelectedMeshName] = useState<string | null>(null);
   const [selectedBuilding, setSelectedBuilding] = useState<SelectedBuildingInfo | null>(null);
@@ -61,11 +92,28 @@ export function App() {
   const [feedbackItems, setFeedbackItems] = useState<FeedbackEntry[]>([]);
   const [simulationPreview, setSimulationPreview] =
     useState<SimulationPreviewState | null>(null);
+  const [activeSiiProp, setActiveSiiProp] = useState<SiiPropertyData | null>(null);
+  const [externalSimOverride, setExternalSimOverride] =
+    useState<ExternalSimOverride | null>(null);
 
   const [glbUrl, setGlbUrl] = useState<string | null>(null);
   const [glbLabel, setGlbLabel] = useState<string | null>(null);
   const [glbNotice, setGlbNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const glbUrlRef = useRef<string | null>(null);
+  const quadrantRequestIdRef = useRef(0);
+
+  useEffect(() => {
+    glbUrlRef.current = glbUrl;
+  }, [glbUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (glbUrlRef.current && glbUrlRef.current.startsWith("blob:")) {
+        URL.revokeObjectURL(glbUrlRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     async function bootstrap() {
@@ -101,17 +149,32 @@ export function App() {
   }, []);
 
   const switchQuadrant = useCallback(async (nextQuadrant: QuadrantId) => {
+    const reqId = ++quadrantRequestIdRef.current;
+    setMacroView("none");
+    setSelectedRmCommune(null);
+    setSelectedLasCondesSector(null);
     setQuadrantId(nextQuadrant);
     setSelectedMeshName(null);
     setSelectedBuilding(null);
     setHighlightedIds([]);
     setSearchQuery("");
     setSimulationPreview(null);
+    setActiveSiiProp(null);
     setGlbNotice(null);
+
+    if (glbUrlRef.current && glbUrlRef.current.startsWith("blob:")) {
+      URL.revokeObjectURL(glbUrlRef.current);
+    }
+
+    const nextGlb = nextQuadrant === "nunoa" ? "/nunoa.glb" : "/ciudad.glb";
+    const nextLabel = nextQuadrant === "nunoa" ? "nunoa.glb (Ñuñoa)" : "ciudad.glb (El Golf)";
+    setGlbUrl(nextGlb);
+    setGlbLabel(nextLabel);
 
     try {
       const res = await fetch(`/api/zones?quadrant=${nextQuadrant}`);
       const data = await res.json();
+      if (reqId !== quadrantRequestIdRef.current) return;
       if (Array.isArray(data?.zones) && data.zones.length > 0) {
         setZones(data.zones);
         const defaultZone =
@@ -121,43 +184,19 @@ export function App() {
     } catch {
       // keep current zones if offline
     }
-
-    const nextGlb = nextQuadrant === "nunoa" ? "/nunoa.glb" : "/ciudad.glb";
-    const nextLabel = nextQuadrant === "nunoa" ? "nunoa.glb (Ñuñoa)" : "ciudad.glb (El Golf)";
-    setGlbUrl(nextGlb);
-    setGlbLabel(nextLabel);
   }, []);
 
   const selectedZone =
     zones.find((z) => z.id === selectedZoneId) ||
-    zones[0] || {
-      id: "manzana_isidora_norte",
-      name: "Manzana Isidora Norte",
-      streets: "Av. Isidora Goyenechea · Carmencita · Augusto Leguía Norte",
-      prcZone: "EAa+cm",
-      allowedUses: ["oficinas", "comercio", "mixto"],
-      maxFloors: 18,
-      maxHeightM: 64,
-      floorAreaRatio: 4.8,
-      occupancyMax: 0.6,
-      rasanteDeg: 70,
-      frontSetbackM: 5,
-      commerceIncentiveFloor: true,
-      gastronomySetbackException: true,
-      pedestrianOpeningM: 3,
-      summary: "Cargando catálogo urbano de El Golf...",
-      sampleSiiRol: { comuna: "Las Condes", block: 299, lot: 326 },
-      position3D: [-0.2, -4.6],
-      footprint3D: [7.6, 2.7],
-      currentFloors: 14,
-      estimatedAppraisalUfM2: 118,
-      category: "mixed",
-      cromaSearchHint: "plan regulador comunal Las Condes antejardín comercio",
-    };
+    zones[0] ||
+    DEFAULT_FALLBACK_ZONE;
 
   const handleSelectZone = useCallback(
     (zoneId: string, meshName?: string, buildingInfo?: SelectedBuildingInfo | null) => {
-      setSelectedZoneId(zoneId);
+      setSelectedZoneId((prev) => {
+        if (prev !== zoneId) setActiveSiiProp(null);
+        return zoneId;
+      });
       setSelectedMeshName(meshName || null);
       setSelectedBuilding(buildingInfo || null);
     },
@@ -203,12 +242,6 @@ export function App() {
     return Math.round(Math.max(...buildingCatalog.map((b) => b.realHeightM)));
   }, [buildingCatalog]);
 
-  const formatSunHour = (hourVal: number) => {
-    const h = Math.floor(hourVal);
-    const m = Math.round((hourVal - h) * 60);
-    return `${String(h).padStart(2, "0")}:${String(m === 60 ? 0 : m).padStart(2, "0")}`;
-  };
-
   const handleMeshesDiscovered = useCallback((names: string[]) => {
     setAvailableMeshNames(names);
   }, []);
@@ -227,6 +260,7 @@ export function App() {
     setGlbNotice(null);
     setGlbUrl(url);
     setGlbLabel(file.name);
+    e.target.value = "";
   };
 
   const handleResetToProcedural = () => {
@@ -266,8 +300,24 @@ export function App() {
             </svg>
           </div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-[13px] font-semibold tracking-tight text-stone-900">URBE 3D</h1>
+            <h1 className="text-[13px] font-semibold tracking-tight text-stone-900">Trazo</h1>
             <div className="flex items-center gap-0.5 rounded-lg bg-stone-100/90 p-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setMacroView("rm");
+                  setSelectedRmCommune(null);
+                  setSelectedLasCondesSector(null);
+                  setSimulationPreview(null);
+                }}
+                className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-[color,background-color] duration-150 ${
+                  macroView === "rm"
+                    ? "bg-white text-stone-900 shadow-[0_1px_2px_rgba(28,25,23,0.06)]"
+                    : "text-stone-500 hover:text-stone-900"
+                }`}
+              >
+                RM
+              </button>
               {(
                 [
                   { id: "las_condes", label: "Las Condes · El Golf" },
@@ -278,10 +328,10 @@ export function App() {
                   key={q.id}
                   type="button"
                   onClick={() => {
-                    if (q.id !== quadrantId) switchQuadrant(q.id);
+                    if (macroView !== "none" || q.id !== quadrantId) switchQuadrant(q.id);
                   }}
                   className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-[color,background-color] duration-150 ${
-                    quadrantId === q.id
+                    macroView === "none" && quadrantId === q.id
                       ? "bg-white text-stone-900 shadow-[0_1px_2px_rgba(28,25,23,0.06)]"
                       : "text-stone-500 hover:text-stone-900"
                   }`}
@@ -393,6 +443,19 @@ export function App() {
             glbUrl={glbUrl}
             sunHour={sunHour}
             flyRequest={flyRequest}
+            macroView={macroView}
+            selectedRmCommune={selectedRmCommune}
+            selectedLasCondesSector={selectedLasCondesSector}
+            onEnterQuadrant={(q) => {
+              if (macroView === "rm" && q === "las_condes") {
+                setMacroView("las_condes_comuna");
+                setSelectedLasCondesSector(null);
+              } else {
+                switchQuadrant(q);
+              }
+            }}
+            onSelectRmCommune={(name) => setSelectedRmCommune(name)}
+            onSelectLasCondesSector={(name) => setSelectedLasCondesSector(name)}
             onSelectZone={handleSelectZone}
             onMeshesDiscovered={handleMeshesDiscovered}
             onCatalogBuilt={handleCatalogBuilt}
@@ -400,6 +463,7 @@ export function App() {
           />
 
           {/* Top-left 3D Search Bar + Silent Quadrant Summary */}
+          {macroView === "none" && (
           <div className="pointer-events-none absolute left-4 top-4 z-10 flex w-64 flex-col gap-1.5 sm:w-72">
             <div className="pointer-events-auto relative">
               <div className="flex items-center gap-2 rounded-lg border border-stone-200/75 bg-white/85 px-2.5 py-1.5 shadow-[0_1px_3px_rgba(28,25,23,0.05)] backdrop-blur-md">
@@ -460,9 +524,10 @@ export function App() {
               </div>
             )}
           </div>
+          )}
 
           {/* Top-center Terreno helper pill */}
-          {selectionMode === "lot" && (
+          {macroView === "none" && selectionMode === "lot" && (
             <div className="pointer-events-none absolute inset-x-0 top-14 z-10 flex justify-center px-4 md:top-4">
               <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-emerald-200 bg-white/92 px-3 py-1.5 text-[11px] text-stone-700 shadow-[0_1px_3px_rgba(28,25,23,0.06)] backdrop-blur-md">
                 <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
@@ -486,6 +551,7 @@ export function App() {
           )}
 
           {/* Top-right Solar Shadow Simulator Control */}
+          {macroView === "none" && (
           <div className="pointer-events-none absolute right-4 top-4 z-10 hidden md:block">
             <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-stone-200/75 bg-white/85 px-2.5 py-1.5 shadow-[0_1px_3px_rgba(28,25,23,0.05)] backdrop-blur-md">
               <Sun className="h-3.5 w-3.5 text-amber-600" />
@@ -503,7 +569,7 @@ export function App() {
                   setSunHour(Number(e.target.value));
                 }}
                 aria-label="Hora solar para sombreado"
-                className="urbe-slider-solar w-20"
+                className="trazo-slider-solar w-20"
               />
               <button
                 type="button"
@@ -516,10 +582,147 @@ export function App() {
               </button>
             </div>
           </div>
+          )}
         </section>
 
         <aside className="flex h-[50vh] w-full shrink-0 flex-col border-t border-stone-200/80 bg-white lg:h-full lg:w-[400px] lg:border-l lg:border-t-0 xl:w-[420px]">
-          {/* Inspector Underline Tabs */}
+          {macroView === "rm" ? (
+            <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
+              <div>
+                <div className="font-mono text-[10px] uppercase tracking-wider text-stone-400">
+                  Cobertura Territorial
+                </div>
+                <h2 className="mt-1 text-base font-semibold tracking-tight text-stone-900">
+                  Región Metropolitana
+                </h2>
+                <p className="mt-1.5 text-xs leading-relaxed text-stone-500">
+                  52 comunas cartografiadas. Selecciona una comuna activa en el mapa 3D para explorar sus sectores y su gemelo urbano.
+                </p>
+              </div>
+
+              <div className="space-y-2 border-t border-stone-200/80 pt-4">
+                <div className="font-mono text-[10px] uppercase tracking-wider text-stone-400">
+                  Comunas disponibles
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMacroView("las_condes_comuna");
+                    setSelectedLasCondesSector(null);
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg border border-stone-200/90 bg-[#FAF8F5] px-3.5 py-2.5 text-left transition-[border-color,background-color,transform] duration-150 hover:border-[#C2593F]/45 hover:bg-[#FDF8F6] active:scale-[0.99]"
+                >
+                  <div>
+                    <div className="text-xs font-semibold text-stone-900">
+                      Las Condes
+                    </div>
+                    <div className="text-[11px] text-stone-500">
+                      Ver mapa comunal y cuadrante El Golf
+                    </div>
+                  </div>
+                  <span className="rounded bg-emerald-100/80 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-800">
+                    Disponible
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => switchQuadrant("nunoa")}
+                  className="flex w-full items-center justify-between rounded-lg border border-stone-200/90 bg-[#FAF8F5] px-3.5 py-2.5 text-left transition-[border-color,background-color,transform] duration-150 hover:border-[#C2593F]/45 hover:bg-[#FDF8F6] active:scale-[0.99]"
+                >
+                  <div>
+                    <div className="text-xs font-semibold text-stone-900">
+                      Ñuñoa · Plaza Ñuñoa
+                    </div>
+                    <div className="text-[11px] text-stone-500">
+                      Eje Irarrázaval y entorno Plaza Ñuñoa
+                    </div>
+                  </div>
+                  <span className="rounded bg-emerald-100/80 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-800">
+                    Disponible
+                  </span>
+                </button>
+              </div>
+
+              {selectedRmCommune && (
+                <div className="rounded-lg border border-stone-200/80 bg-[#FAF8F5] p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-stone-900">
+                      {selectedRmCommune}
+                    </span>
+                    <span className="rounded bg-stone-200/70 px-2 py-0.5 font-mono text-[10px] font-medium text-stone-600">
+                      Próximamente
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-stone-500">
+                    Comuna preparada para incorporar su modelo 3D, ordenanza PRC y catastro SII dentro de Trazo.
+                  </p>
+                </div>
+              )}
+            </div>
+          ) : macroView === "las_condes_comuna" ? (
+            <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
+              <div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMacroView("rm");
+                    setSelectedLasCondesSector(null);
+                  }}
+                  className="font-mono text-[10px] font-medium text-[#C2593F] transition-colors hover:text-[#9F412A]"
+                >
+                  ← Región Metropolitana
+                </button>
+                <h2 className="mt-2 text-base font-semibold tracking-tight text-stone-900">
+                  Comuna de Las Condes
+                </h2>
+                <p className="mt-1.5 text-xs leading-relaxed text-stone-500">
+                  Red vial completa de Las Condes con el cuadrante piloto destacado en terracota. Haz click en el sector iluminado para abrir el detalle 3D edificio por edificio.
+                </p>
+              </div>
+
+              <div className="space-y-2 border-t border-stone-200/80 pt-4">
+                <div className="font-mono text-[10px] uppercase tracking-wider text-stone-400">
+                  Sector modelado en 3D
+                </div>
+                <button
+                  type="button"
+                  onClick={() => switchQuadrant("las_condes")}
+                  className="flex w-full items-center justify-between rounded-lg border border-[#C2593F]/35 bg-[#FDF8F6] px-3.5 py-2.5 text-left transition-[border-color,background-color,transform] duration-150 hover:border-[#C2593F]/60 hover:bg-[#FAF0EC] active:scale-[0.99]"
+                >
+                  <div>
+                    <div className="text-xs font-semibold text-stone-900">
+                      El Golf · Plaza Perú
+                    </div>
+                    <div className="text-[11px] text-stone-500">
+                      88 volúmenes · PRC, SII y Simulador de Cabida
+                    </div>
+                  </div>
+                  <span className="rounded bg-emerald-100/80 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-800">
+                    Entrar
+                  </span>
+                </button>
+              </div>
+
+              {selectedLasCondesSector && (
+                <div className="rounded-lg border border-stone-200/80 bg-[#FAF8F5] p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-stone-900">
+                      {selectedLasCondesSector}
+                    </span>
+                    <span className="rounded bg-stone-200/70 px-2 py-0.5 font-mono text-[10px] font-medium text-stone-600">
+                      Próximamente
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-stone-500">
+                    Sector de Las Condes listo para conectar su cuadrante 3D y zonas normativas PRC en Trazo.
+                  </p>
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              {/* Inspector Underline Tabs */}
           <nav
             aria-label="Secciones del inspector"
             className="grid shrink-0 grid-cols-4 border-b border-stone-200/80 bg-white px-2"
@@ -538,9 +741,6 @@ export function App() {
                   type="button"
                   onClick={() => {
                     setActiveTab(tab.id);
-                    if (tab.id !== "simulator") {
-                      setSimulationPreview(null);
-                    }
                   }}
                   className={`relative flex items-center justify-center gap-1.5 py-2.5 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#C2593F]/35 ${
                     active
@@ -571,27 +771,60 @@ export function App() {
                 cromaConfigured={integrations.croma}
                 firecrawlConfigured={integrations.firecrawl}
                 feedbackItems={feedbackItems}
+                simulationPreview={simulationPreview}
                 onSelectZone={(id) => handleSelectZone(id)}
                 onSimulateHere={() => setActiveTab("simulator")}
+                onSiiLoaded={setActiveSiiProp}
+                onApplySiiToSimulator={(lotAreaM2) => {
+                  setExternalSimOverride({
+                    zoneId: selectedZone.id,
+                    lotAreaM2,
+                    nonce: Date.now(),
+                  });
+                  setActiveTab("simulator");
+                }}
               />
             )}
             {activeTab === "simulator" && (
               <SimulatorPanel
                 selectedZone={selectedZone}
                 selectedBuilding={selectedBuilding}
+                externalSimOverride={externalSimOverride}
+                elevenlabsConfigured={integrations.elevenlabs}
+                feedbackCount={feedbackItems.length}
                 onSelectZone={(id) => handleSelectZone(id)}
                 onSimulationUpdate={handleSimulationUpdate}
               />
             )}
             {activeTab === "copilot" && (
               <CopilotPanel
+                quadrantId={quadrantId}
                 selectedZone={selectedZone}
+                selectedBuilding={selectedBuilding}
+                simulationPreview={simulationPreview}
+                activeSiiProp={activeSiiProp}
                 availableMeshNames={
                   availableMeshNames.length > 0
                     ? availableMeshNames
                     : zones.map((z) => z.id)
                 }
+                elevenlabsConfigured={integrations.elevenlabs}
                 onHighlightZones={handleHighlightZones}
+                onFlyTo={(targetId) => setFlyRequest({ targetId, nonce: Date.now() })}
+                onSetSunHour={(hour) => {
+                  setSunPlaying(false);
+                  setSunHour(hour);
+                }}
+                onApplySimulation={(sim) => {
+                  if (sim.zoneId && sim.zoneId !== selectedZone.id) {
+                    handleSelectZone(sim.zoneId);
+                  }
+                  setExternalSimOverride({
+                    ...sim,
+                    nonce: Date.now(),
+                  });
+                  setActiveTab("simulator");
+                }}
               />
             )}
             {activeTab === "participation" && (
@@ -602,6 +835,8 @@ export function App() {
               />
             )}
           </div>
+            </>
+          )}
         </aside>
       </main>
     </div>

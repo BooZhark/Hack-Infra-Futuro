@@ -26,6 +26,7 @@ export function ParticipationPanel({
   const [priorities, setPriorities] = useState<string[]>(["Áreas verdes", "Movilidad peatonal"]);
   const [comment, setComment] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const zoneFeedback = feedbackItems.filter((item) => item.zoneId === selectedZone.id);
 
@@ -48,6 +49,7 @@ export function ParticipationPanel({
     if (!comment.trim() || submitting) return;
 
     setSubmitting(true);
+    setSubmitError(null);
     try {
       const res = await fetch("/api/feedback", {
         method: "POST",
@@ -59,11 +61,19 @@ export function ParticipationPanel({
           comment,
         }),
       });
-      const data = (await res.json()) as { ok: boolean; items?: FeedbackEntry[] };
+      const data = (await res.json()) as {
+        ok: boolean;
+        items?: FeedbackEntry[];
+        error?: string;
+      };
       if (data.ok && data.items) {
         onFeedbackCreated(data.items);
         setComment("");
+      } else {
+        setSubmitError(data.error || "No se pudo registrar el aporte.");
       }
+    } catch {
+      setSubmitError("No se pudo conectar con el servidor para guardar tu aporte.");
     } finally {
       setSubmitting(false);
     }
@@ -135,6 +145,12 @@ export function ParticipationPanel({
           {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
           Registrar aporte en el mapa 3D
         </button>
+
+        {submitError && (
+          <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">
+            {submitError}
+          </p>
+        )}
       </form>
 
       {/* Consensus Bars */}

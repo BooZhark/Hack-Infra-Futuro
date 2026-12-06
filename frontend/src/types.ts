@@ -52,6 +52,54 @@ export interface ZoneCatalogEntry {
   cromaSearchHint: string;
 }
 
+export interface SiiPropertyData {
+  rol?: string;
+  comuna?: string;
+  comuna_code?: string;
+  block?: number;
+  lot?: number;
+  address?: string;
+  zone?: string;
+  land_use?: string;
+  appraisal_total?: number;
+  appraisal_taxable?: number;
+  appraisal_exempt?: number;
+  land_area?: number | null;
+  land_area_unit?: string;
+  built_area_m2?: number;
+  valuation_period?: string;
+  valuation_year?: number;
+  homogeneous_area?: {
+    code?: string;
+    area_range?: string;
+    unit_value?: number;
+  };
+  served_from?: string;
+  checked_at?: string;
+}
+
+export interface TransitStopItem {
+  name: string;
+  code?: string;
+  kind: "station" | "stop";
+  distanceM: number | null;
+  routes: string[];
+}
+
+export interface TransitSummary {
+  ok: boolean;
+  configured: boolean;
+  cached?: boolean;
+  radiusM: number;
+  totalStops: number;
+  metroStations: number;
+  busStops: number;
+  uniqueRoutes: string[];
+  transitScore: "Excelente" | "Alta" | "Media" | "Baja";
+  stops: TransitStopItem[];
+  error?: string;
+}
+
 export interface SimulationCheck {
   label: string;
   passed: boolean;
@@ -88,13 +136,91 @@ export interface SimulationPreviewState {
   effectiveMaxFloors: number;
 }
 
+export interface ExternalSimOverride {
+  zoneId?: string;
+  floors?: number;
+  coveragePct?: number;
+  landUse?: LandUseType;
+  groundFloorCommerce?: boolean;
+  lotAreaM2?: number;
+  nonce: number;
+}
+
+export interface OptimizationScenario {
+  id: "max_yield" | "neighborhood_consensus";
+  label: string;
+  subtitle: string;
+  recommendedZoneId: string;
+  recommendedFloors: number;
+  recommendedCoveragePct: number;
+  recommendedLandUse: LandUseType;
+  recommendedGroundFloorCommerce: boolean;
+  builtAreaM2: number;
+  shadowRisk: "Bajo" | "Moderado" | "Alto";
+  requiresImiv: boolean;
+  status: "compliant" | "warning" | "violation";
+}
+
+export interface OptimizationSuggestion {
+  recommendedZoneId: string;
+  recommendedFloors: number;
+  recommendedCoveragePct: number;
+  recommendedLandUse: LandUseType;
+  recommendedGroundFloorCommerce: boolean;
+  explanation: string;
+  mode: "llm" | "deterministic";
+  cached?: boolean;
+  scenarios?: OptimizationScenario[];
+}
+
+export interface ConsensusAnalysis {
+  frictionLevel: "Bajo" | "Moderado" | "Alto";
+  alignedPriorities: string[];
+  tensionPoints: string[];
+  earlyAgreements: string[];
+  summary: string;
+  citizenPitch: string;
+  feedbackCountAnalyzed: number;
+  mode: "llm" | "deterministic";
+  cached?: boolean;
+}
+
+export interface ExtractedPrcResult {
+  ok: boolean;
+  configured: boolean;
+  cached?: boolean;
+  url: string;
+  title?: string;
+  extracted?: {
+    commune?: string;
+    prcZone?: string;
+    maxFloors?: number | null;
+    maxHeightM?: number | null;
+    floorAreaRatio?: number | null;
+    occupancyMaxPct?: number | null;
+    rasanteDeg?: number | null;
+    frontSetbackM?: number | null;
+    allowedUses?: string[];
+    summary?: string;
+  };
+  error?: string;
+}
+
 export interface CromaSourceHit {
-  source: "Ley Chile" | "Contraloría" | "Web Municipal";
+  source: "Ley Chile" | "Ley Chile (Art.)" | "Contraloría" | "Web Municipal";
   title: string;
   identifier?: string;
   date?: string;
   excerpt?: string;
   url?: string;
+}
+
+export interface CopilotSuggestedSimulation {
+  zoneId?: string;
+  floors: number;
+  coveragePct?: number;
+  landUse?: LandUseType;
+  groundFloorCommerce?: boolean;
 }
 
 export interface CopilotMessage {
@@ -106,6 +232,8 @@ export interface CopilotMessage {
   sources?: CromaSourceHit[];
   mode?: "llm" | "croma-direct";
   cromaLiveUsed?: boolean;
+  suggestedSimulation?: CopilotSuggestedSimulation;
+  appliedActions?: string[];
 }
 
 export interface FeedbackEntry {

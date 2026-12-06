@@ -16,6 +16,7 @@ import { ProceduralElGolfScene } from "./scene/ProceduralCityScene";
 import { ExternalGlbModel } from "./scene/ExternalGlbModel";
 import { RmRegionalScene } from "./scene/RmRegionalScene";
 import { LasCondesCommuneScene } from "./scene/LasCondesCommuneScene";
+import { NunoaCommuneScene } from "./scene/NunoaCommuneScene";
 import { SceneHud } from "./scene/SceneHud";
 
 export interface CitySceneProps {
@@ -31,12 +32,12 @@ export interface CitySceneProps {
   glbUrl: string | null;
   sunHour: number;
   flyRequest: { targetId: string; nonce: number } | null;
-  macroView?: "none" | "rm" | "las_condes_comuna";
+  macroView?: "none" | "rm" | "las_condes_comuna" | "nunoa_comuna";
   selectedRmCommune?: string | null;
-  selectedLasCondesSector?: string | null;
+  selectedCommuneSector?: string | null;
   onEnterQuadrant?: (quadrant: QuadrantId) => void;
   onSelectRmCommune?: (name: string) => void;
-  onSelectLasCondesSector?: (name: string) => void;
+  onSelectCommuneSector?: (name: string) => void;
   onSelectZone: (
     zoneId: string,
     meshName?: string,
@@ -90,10 +91,14 @@ function CameraRig({
   focusPoint,
   focusNonce,
   compassRef,
+  resetKey,
+  macroView,
 }: {
   focusPoint: THREE.Vector3 | null;
   focusNonce: number;
   compassRef: RefObject<HTMLDivElement>;
+  resetKey: string;
+  macroView: "none" | "rm" | "las_condes_comuna" | "nunoa_comuna";
 }) {
   const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null);
   const { camera } = useThree();
@@ -102,6 +107,23 @@ function CameraRig({
   const desiredCamPosRef = useRef(new THREE.Vector3());
   const camDirRef = useRef(new THREE.Vector3());
   const lastCompassDegRef = useRef<number | null>(null);
+  const mountedRef = useRef(false);
+
+  useEffect(() => {
+    if (!mountedRef.current) {
+      mountedRef.current = true;
+      return;
+    }
+    desiredTargetRef.current.set(0, 0, 0);
+    if (macroView === "rm") {
+      desiredCamPosRef.current.set(0, 19, 15);
+    } else if (macroView !== "none") {
+      desiredCamPosRef.current.set(0, 17, 15);
+    } else {
+      desiredCamPosRef.current.set(14, 13, 14);
+    }
+    animatingRef.current = true;
+  }, [resetKey, macroView]);
 
   useEffect(() => {
     if (!focusPoint || focusNonce === 0) return;
@@ -172,10 +194,10 @@ export function CityScene(props: CitySceneProps) {
     flyRequest,
     macroView = "none",
     selectedRmCommune,
-    selectedLasCondesSector,
+    selectedCommuneSector,
     onEnterQuadrant,
     onSelectRmCommune,
-    onSelectLasCondesSector,
+    onSelectCommuneSector,
     onSelectZone,
     onMeshesDiscovered,
     onCatalogBuilt,
@@ -242,9 +264,15 @@ export function CityScene(props: CitySceneProps) {
               />
             ) : macroView === "las_condes_comuna" ? (
               <LasCondesCommuneScene
-                selectedSector={selectedLasCondesSector || null}
+                selectedSector={selectedCommuneSector || null}
                 onEnterElGolf={() => onEnterQuadrant?.("las_condes")}
-                onSelectOtherSector={(name) => onSelectLasCondesSector?.(name)}
+                onSelectOtherSector={(name) => onSelectCommuneSector?.(name)}
+              />
+            ) : macroView === "nunoa_comuna" ? (
+              <NunoaCommuneScene
+                selectedSector={selectedCommuneSector || null}
+                onEnterPlazaNunoa={() => onEnterQuadrant?.("nunoa")}
+                onSelectOtherSector={(name) => onSelectCommuneSector?.(name)}
               />
             ) : glbUrl ? (
               <ExternalGlbModel
@@ -291,6 +319,8 @@ export function CityScene(props: CitySceneProps) {
             focusPoint={focusState.point}
             focusNonce={focusState.nonce}
             compassRef={compassRef}
+            resetKey={`${macroView}:${glbUrl || "procedural"}`}
+            macroView={macroView}
           />
         </Canvas>
       </CanvasErrorBoundary>

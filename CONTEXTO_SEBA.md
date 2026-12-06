@@ -1,114 +1,110 @@
-# Trazo — Contexto Completo y Guía de Pitch para Seba
+# Trazo — Contexto Completo y Guía de PPT / Pitch para Seba
 
 **Evento:** Hack Infra Futuro 2026 (UDD, Las Condes)  
 **Track:** `01 · Sociedad, Ciudades y Territorio` (Sponsor: **CChC**)  
-**Enunciado oficial del track:**  
-> *"La información con que se planifican las ciudades está dispersa y es ilegible. Construye software que la ordene y la haga entendible."*
+**Formato Fase 1 (mesa con juez y escenario):** **3 minutos exactos**  
+1. Pitch con presentación de apoyo (link público, ej. Google Slides).  
+2. Flujo principal funcionando en vivo de principio a fin.  
+3. Justificación rápida de por qué el proyecto es técnicamente complejo y no trivial.
 
 ---
 
-## 1. Propósito claro de Trazo (el "Puente CChC")
+## 1. Rúbrica de Evaluación (¡Armar las slides pensando en esto!)
 
-**Trazo** es un **Simulador de Potencial Urbano e Impacto en el Barrio** que actúa como **puente visual entre inmobiliarias/arquitectos, municipios y vecinos**.
-
-- **El dolor real que resuelve:**
-  1. Para **evaluar un terreno o un paño subutilizado** en Chile, un arquitecto o desarrollador debe cruzar 4 fuentes desconectadas: SII (rol/avalúo), Ley Chile / Contraloría, ordenanzas municipales PDF (PRC / DOM) y la realidad física del barrio.
-  2. Cuando un proyecto se presenta a **municipios y vecinos**, nadie entiende alturas reales, sombras ni carga vial hasta que el conflicto ya está judicializado ("permisología" y rechazo binario de *sí / no*).
-- **Cómo responde Trazo:**
-  - Ordena toda esa data dispersa sobre un **gemelo 3D real** del barrio.
-  - Muestra al instante si un predio tiene **potencial constructivo disponible** (`Potencial +XP`), si ya está **consolidado** o si es **preexistente sobre PRC vigente** (Art. 62 LGUC, útil como contexto urbano).
-  - Permite **marcar un terreno libre (`Terreno`) o elegir cualquier predio**, simular un edificio nuevo en 3D, optimizarlo con **Mistral AI** para cumplir el PRC, medir **sombras reales en Santiago (08:00–19:00)**, **impacto vial (IMIV)** y recoger **prioridades vecinales con contexto**.
+| Criterio | Peso | Qué evalúa el jurado | Cómo lo cubrimos |
+|---|---:|---|---|
+| **Impacto** | **35%** | ¿Cuánto mejora la vida de las personas si prospera? | Enfoque principal en **inmobiliarias, constructoras, arquitectos y municipios**: destrabar semanas de análisis territorial/permisología, evitar rechazos DOM y proyectos judicializados, y así **acelerar vivienda e infraestructura con mejor calidad urbana** (sin sombras abusivas, con comercio activo y mitigaciones viales reales). |
+| **Creatividad** | **25%** | ¿Es novedosa y significativamente mejor o una copia? | Unifica en **una sola maqueta 3D** 4 herramientas que hoy están rotas y dispersas: (1) catastro SII + mercado UF/m² + riesgo DOM/SEIA, (2) simulador y optimizador automático de cabida PRC, (3) copiloto legal conectado a Ley Chile y Contraloría que **ilumina manzanas en el 3D**, y (4) prioridades vecinales por manzana + Pre-CIP. |
+| **Funcionalidad** | **25%** | ¿Funciona de principio a fin o es solo promesa? | Demo **100% en vivo** de punta a punta: clic predio → SII + UF/m² → modo Terreno → Simular rechazo (rojo) → Optimizar y aplicar (verde) + sombra solar → Copiloto legal iluminando 3D → Exportar Pre-CIP → cambio a Ñuñoa (multi-comuna / multi-escala). |
+| **Complejidad técnica** | **15%** | ¿Es superficial o un sistema real? | 25–30 seg al final: algoritmo propio de separación geométrica `.glb` en navegador, motor PRC determinístico verificado por el optimizador, y orquestación paralela de Croma (SII/Ley Chile/CGR) + Firecrawl + LLM con caché y arquitectura multi-comuna. |
 
 ---
 
 ## 2. Qué ya está construido y funcionando en vivo
 
-- **Plataforma Multi-Comuna en 3D (modelos Blender/OSM reales):**
-  - **Las Condes · El Golf (`ciudad.glb`):** 88 edificios individuales nombrados con datos reales OSM (ej. `Tiramisú · Isidora Goyenechea 3141`, `Embajada del Reino Unido · El Bosque Norte 125`, `Edificio Olimpo`, `Banco de Chile`, etc.) + 9 zonas PRC (`EAa+cm`, `EAa+ca`, `EAm`, `AV-Parque`).
-  - **Ñuñoa · Plaza Ñuñoa (`nunoa.glb`):** 109 edificios reales (`La Batuta`, `Teatro UC`, `Edificio Acuario`, etc.) + 5 zonas PRC incluyendo la **Modificación 18** en Av. Irarrázaval (`Z-1` a `Z-4` y `AV-Parque`).
-- **3 Modos de selección arriba a la derecha:**
-  - **`Edificio`:** clic en cualquier edificio para ver su cota real en metros, pisos estimados, huella en m² y diagnóstico urbano (`Potencial +XP`, `Consolidado`, o `Preexistente sobre PRC`).
+- **Navegación 3D Multi-Comuna y Multi-Escala (modelos Blender/OSM reales):**
+  - **Las Condes · El Golf (`ciudad.glb`):** 88 edificios individuales nombrados con datos reales OSM (ej. `Tiramisú · Isidora Goyenechea 3141`, `Embajada del Reino Unido · El Bosque Norte 125`, etc.) + zonas PRC (`EAa+cm`, `EAa+ca`, `EAm`, `AV-Parque`).
+  - **Ñuñoa · Plaza Ñuñoa (`nunoa.glb` + vista comunal `nunoa_comuna.glb`):** 109 edificios reales (`La Batuta`, `Teatro UC`, etc.) + 5 zonas PRC incluyendo la **Modificación 18** en Av. Irarrázaval (`Z-1` a `Z-4` y `AV-Parque`).
+- **3 Modos de selección:**
+  - **`Edificio`:** clic en cualquier edificio para ver cota real en metros, pisos estimados, huella en m² y diagnóstico (`Potencial +XP`, `Consolidado` o `Preexistente sobre PRC · Art. 62 LGUC`).
   - **`Manzana`:** selecciona la manzana normativa completa.
-  - **`Terreno`:** modo interactivo para **hacer clic en cualquier espacio libre del mapa** y plantar un terreno vacío (~1.200 m²) y simular qué proyecto cabe ahí en medio del barrio existente.
+  - **`Terreno`:** modo interactivo para marcar un terreno libre (~1.200 m²) y simular qué proyecto cabe ahí.
 - **4 Capas visuales en el 3D:** `Normativa PRC`, `Uso de Suelo`, `Avalúo SII` y `Participación`.
-- **Simulador 3D + Optimización Mistral AI + Recorrido Solar:**
-  - Sliders de altura (pisos), ocupación, superficie y placa comercial (`+1 piso incentivo`) que renderizan el edificio propuesto en **verde (cumple)**, **ámbar (al límite)** o **rojo (incumple)** sobre el predio o terreno marcado.
-  - Botón **`Optimizar`** (**Mistral AI**) que calcula una cabida viable dentro del PRC y botón **`Aplicar al modelo 3D`** para ajustar el volumen en un clic.
-  - **Simulador solar real de Santiago (08:00–19:00)** con botón Play/Pause para ver las sombras proyectadas sobre plazas y vecinos.
-  - Cálculo automático de **usuarios/día, viajes/día, riesgo de sombra y gatillante IMIV**.
-- **Datos públicos reales en vivo + Reporte:**
-  - **Croma API (`api.croma.run`):** **Mapas SII** (avalúo fiscal, destino, área homogénea por Rol real) + **Ley Chile** + dictámenes de **Contraloría**.
-  - **Firecrawl:** búsqueda en vivo de **Ordenanzas Municipales (PRC)** y **Permisos DOM** por comuna.
-  - **Exportar Pre-CIP:** genera un informe técnico imprimible / PDF con normativa, geometría 3D, datos SII y aportes vecinales.
-- **Copiloto IA (Mistral + Croma + Firecrawl + Voz)** y **Participación Ciudadana (`Vecinos`)** con prioridades concretas por sector.
+- **Análisis Catastral y de Mercado en `Explorar`:**
+  - **Catastro SII en vivo (Croma):** avalúo fiscal, destino y área homogénea por Rol real.
+  - **Mercado y Riesgo (Firecrawl + IA):** botones `Benchmark UF/m²` y `Riesgo PRC / DOM` por edificio o sector.
+  - **Jurisprudencia y Normas:** consulta automática a **Ley Chile** y **Contraloría**.
+  - **Exportar Pre-CIP:** genera informe técnico imprimible / PDF con normativa, geometría 3D, datos SII y prioridades vecinales.
+- **Simulador 3D + Optimización IA + Recorrido Solar:**
+  - Sliders de altura (pisos), ocupación, superficie y placa comercial (`+1 piso incentivo`) con volumen 3D en **verde (cumple)**, **ámbar (al límite)** o **rojo (incumple)**.
+  - Botón **`Optimizar`** → calcula cabida 100% conforme al PRC → **`Aplicar al modelo 3D`**.
+  - **Simulador solar real de Santiago (08:00–19:00)** con Play/Pause.
+  - Cálculo de **usuarios/día, viajes/día, riesgo de sombra y gatillante IMIV**.
+- **Copiloto IA y Capa `Vecinos`:**
+  - Preguntas en lenguaje natural que responden con fuentes oficiales e **iluminan las manzanas clave en el 3D**.
+  - Registro de prioridades ciudadanas por manzana como insumo temprano de riesgo social y mitigaciones.
 
 ---
 
-## 3. Estética visual para las slides (¡IMPORTANTE: cambió a estética de día!)
+## 3. Estética visual para las slides
 
-La app tiene ahora una **estética arquitectónica cálida de día** (maqueta limpia, cero modo oscuro):
+La app usa una **estética arquitectónica cálida de día** (maqueta limpia, sin modo oscuro):
 - **Fondo principal:** Alabastro cálido `#F6F5F1` / `#F2F0EA` y tarjetas blancas `#FFFFFF`.
 - **Texto principal:** Piedra oscuro `#1C1917` (`stone-900`) y grises neutros `#57534E` (`stone-600`).
 - **Acento principal:** Terracota arquitectónico `#C2593F`.
-- **Acento cumplimiento / terreno disponible:** Verde esmeralda `#10B981` (`emerald-600`).
-- **Acento alerta / preexistente:** Ámbar `#F59E0B` (`amber-500`) y rojo `#EF4444` para rechazo PRC.
+- **Acento cumplimiento / terreno disponible:** Verde esmeralda `#10B981`.
+- **Acento alerta / rechazo PRC:** Ámbar `#F59E0B` y rojo `#EF4444`.
 
-> Si sacas pantallazos o renders de Blender para las slides, usa **fondo claro / maqueta diurna blanca con sombras suaves**, para que haga match exacto con el visor de la app.
-
----
-
-## 4. Estructura sugerida del Pitch (3 minutos total)
-
-### Láminas (máximo 5–6 slides limpias)
-1. **Slide 1 — Portada (10s):**  
-   - **Trazo** — *Simulador de potencial urbano e impacto en el barrio*.  
-   - Visual: Captura limpia o render diurno de Plaza Perú / Plaza Ñuñoa sobre fondo `#F6F5F1` con detalle terracota `#C2593F`.
-2. **Slide 2 — El Problema (25s):**  
-   - *"Evaluar un predio o proyecto obliga a cruzar fuentes desconectadas: SII, Ley Chile, Contraloría y PDFs ilegibles del Plan Regulador."*  
-   - *"Y cuando llega al barrio, la participación se reduce a un 'sí o no' sin entender alturas, sombras ni mitigaciones."*
-3. **Slide 3 — La Solución: El Puente CChC (20s):**  
-   - **Trazo** unifica normativa, datos reales y contexto 3D en un mismo idioma visual para **inmobiliarias/arquitectos, municipios y vecinos**.
-4. **Slide 4 — Demo en Vivo (90s) *(ver guion abajo)*.**
-5. **Slide 5 — Tecnología y Datos Reales (20s):**  
-   - Modelos 3D reales (`El Golf` + `Plaza Ñuñoa`) + **Croma API** (SII, Ley Chile, Contraloría) + **Firecrawl** (Ordenanzas DOM/PRC) + **Mistral AI** (optimizador de cabida y Copiloto).
-6. **Slide 6 — Cierre / Escalamiento (15s):**  
-   - *"Hoy demostramos El Golf y Plaza Ñuñoa en vivo. Mañana cualquier municipio o desarrolladora carga su cuadrante y PRC para proyectar con menos fricción y más transparencia."*
+> Usa capturas reales de la app (pantalla clara) y evita vocabulario en inglés innecesario (usar **"análisis catastral y de mercado"**, **"prefactibilidad territorial"** en lugar de *due diligence*).
 
 ---
 
-## 5. Guion exacto de la Demo en Vivo (90 segundos)
+## 4. Estructura sugerida de la PPT (5 láminas limpias en Google Slides)
 
-1. **[0:00–0:20] Multi-comuna + Lectura de contexto (Ñuñoa & El Golf):**
-   - Parte mostrando `Las Condes · El Golf` y cambia arriba a **`Ñuñoa · Plaza Ñuñoa`** para demostrar escala multi-comuna.
-   - Haz clic en una casa baja (`Potencial +XP`, predio subutilizado) y luego en un edificio alto (`Preexistente sobre PRC · Art. 62 LGUC`, contexto urbano).
-2. **[0:20–0:50] Modo `Terreno` + Simulador + Optimización IA + Sol (El momento "WOW"):**
-   - Selecciona modo **`Terreno`** arriba a la derecha y haz clic en un espacio libre del mapa → clic en **`Simular edificio en este terreno →`**.
-   - Sube los pisos hasta que salga en **rojo (Incumple PRC)** → haz clic en **`Optimizar`** (**Mistral AI**) → **`Aplicar al modelo 3D`**.
-   - Mueve el **slider de hora solar** (arriba a la derecha) para mostrar en vivo las sombras reales del nuevo edificio sobre el barrio.
-3. **[0:50–1:15] Datos oficiales reales + Pre-CIP:**
-   - En **Explorar**, abre **Consultar Rol SII** (Croma), muestra **Ley Chile / Contraloría**, haz clic en **`Ordenanza PRC`** (**Firecrawl**) y menciona **`Exportar Pre-CIP`**.
-4. **[1:15–1:30] Participación + Copiloto:**
-   - Abre **Vecinos** (prioridades concretas + mapa de calor en la capa **Participación**) o haz una pregunta rápida al **Copiloto** que ilumine las manzanas en el 3D.
+1. **Slide 1 — Portada:**
+   - **Trazo** · *Copiloto Territorial 3D para Prefactibilidad Urbana e Inmobiliaria*.
+   - Track 01: Sociedad, Ciudades y Territorio (CChC).
+   - Visual: Captura limpia de la app sobre fondo `#F6F5F1`.
+2. **Slide 2 — El Problema (20s):**
+   - Evaluar un terreno antes de comprar o diseñar toma **semanas**: cruzar PRC en PDF, roles del SII, dictámenes de Contraloría, precios UF/m², impacto vial (IMIV) y fricción con el barrio.
+   - Un error significa **meses de rechazo en la DOM o proyectos judicializados**, frenando inversión y encareciendo la vivienda y la ciudad.
+3. **Slide 3 — La Solución (Creatividad · 25%):**
+   - **Trazo** unifica en una sola vista 3D:
+     1. Análisis catastral en vivo (SII) + Benchmark UF/m² y riesgo DOM/SEIA.
+     2. Simulador y optimizador automático de cabida PRC + sombra solar real.
+     3. Copiloto legal conectado a Ley Chile y Contraloría que ilumina el 3D.
+     4. Exportación de Pre-CIP + prioridades vecinales por manzana.
+4. **Slide 4 — Complejidad Técnica (15%):**
+   - Diagrama simple de arquitectura:
+     `Modelos 3D OSM/Blender (.glb) → Separación geométrica en navegador → Motor Normativo PRC determinístico + Croma (SII / Ley Chile / CGR) + Firecrawl + IA → Simulación 3D y Pre-CIP`
+   - 3 balas clave: (a) procesamiento de mallas 3D y alturas reales en metros en el navegador, (b) motor PRC determinístico que valida al optimizador (sin alucinaciones), (c) orquestación paralela multi-comuna.
+5. **Slide 5 — Impacto y Escalabilidad (35%):**
+   - **Para inmobiliarias, arquitectos y municipios:** de semanas a minutos en prefactibilidad y menos rechazos DOM.
+   - **Para la ciudad y las personas:** menos sobrecostos por permisología, proyectos destrabados más rápido y mejor calidad urbana (sol, áreas verdes, placa comercial y mitigaciones tempranas).
+   - Ya operativo en **2 comunas reales (Las Condes y Ñuñoa)**, escalable a cualquier comuna de Chile.
 
 ---
 
-## 6. Qué puedes hacer tú ahora (priorizado)
+## 5. División de Roles y Tiempos (3 minutos exactos)
 
-1. **[Prioridad 1] Armar el mazo de 5–6 slides claras** (estética alabastro `#F6F5F1` + blanco + acento terracota `#C2593F`) y ensayar el relato de 3 minutos.
-2. **[Prioridad 2] Hacer una corrida completa en tu PC** siguiendo el guion de 90s y revisar qué edificio/terreno se ve mejor en cámara para la demo.
-3. **[Prioridad 3] Grabar un video respaldo de 60–90s** en OBS/pantalla con la demo completa funcionando por si falla el Wi-Fi del escenario mañana.
+- **Seba (0:00–0:45 Pitch + Slides | 2:45–3:00 Cierre de impacto):**
+  - Abre con el problema de prefactibilidad/permisología, presenta Trazo como multiherramienta 3D y cierra conectando el impacto con la ciudad y escalabilidad.
+- **Juan (0:45–2:20 Demo en vivo | 2:20–2:45 Complejidad técnica):**
+  - **0:45–1:10:** Clic edificio en El Golf → altura/potencial → Catastro SII → Benchmark UF/m² / Riesgo DOM.
+  - **1:10–1:45:** Modo `Terreno` → Simular rechazo (rojo) → `Optimizar` → `Aplicar al modelo 3D` (verde) → slider solar + IMIV.
+  - **1:45–2:10:** Copiloto legal (ilumina manzanas 3D) → `Exportar Pre-CIP` → cambio a **Ñuñoa**.
+  - **2:10–2:20:** Vistazo rápido a `Vecinos` (mitigación temprana de fricciones).
+  - **2:20–2:45:** 3 puntos de complejidad técnica.
+
+> **Tip clave para la demo:** 10 minutos antes de que pase el juez, precalentar el caché haciendo una vez los clics exactos de la demo para que todo responda instantáneo.
 
 ---
 
-## 7. Comandos rápidos de Git (en tu rama `seba`)
+## 6. Comandos rápidos para levantar la app
 
-- **Traer lo último de Juan desde `main`:**
-  ```bash
-  git pull origin main
-  ```
-- **Instalar dependencias (si falta algo tras el pull) y levantar la app:**
-  ```bash
-  npm run install:all
-  npm run dev
-  ```
-  Luego abrir `http://localhost:5173`. *(Recuerda mantener tu `.env` local con las API keys; nunca se sube a Git).*
+```bash
+git pull origin main
+npm run install:all
+npm run dev
+```
+Abrir `http://localhost:5173`. *(Recordar mantener el `.env` local con las API keys; nunca se sube a Git).*

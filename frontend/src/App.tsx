@@ -73,9 +73,9 @@ export function App() {
     elevenlabs: false,
   });
   const [quadrantId, setQuadrantId] = useState<QuadrantId>("las_condes");
-  const [macroView, setMacroView] = useState<"none" | "rm" | "las_condes_comuna">("none");
+  const [macroView, setMacroView] = useState<"none" | "rm" | "las_condes_comuna" | "nunoa_comuna">("none");
   const [selectedRmCommune, setSelectedRmCommune] = useState<string | null>(null);
-  const [selectedLasCondesSector, setSelectedLasCondesSector] = useState<string | null>(null);
+  const [selectedCommuneSector, setSelectedCommuneSector] = useState<string | null>(null);
   const [selectedZoneId, setSelectedZoneId] = useState("manzana_isidora_norte");
   const [selectedMeshName, setSelectedMeshName] = useState<string | null>(null);
   const [selectedBuilding, setSelectedBuilding] = useState<SelectedBuildingInfo | null>(null);
@@ -152,7 +152,7 @@ export function App() {
     const reqId = ++quadrantRequestIdRef.current;
     setMacroView("none");
     setSelectedRmCommune(null);
-    setSelectedLasCondesSector(null);
+    setSelectedCommuneSector(null);
     setQuadrantId(nextQuadrant);
     setSelectedMeshName(null);
     setSelectedBuilding(null);
@@ -307,7 +307,7 @@ export function App() {
                 onClick={() => {
                   setMacroView("rm");
                   setSelectedRmCommune(null);
-                  setSelectedLasCondesSector(null);
+                  setSelectedCommuneSector(null);
                   setSimulationPreview(null);
                 }}
                 className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-[color,background-color] duration-150 ${
@@ -445,17 +445,17 @@ export function App() {
             flyRequest={flyRequest}
             macroView={macroView}
             selectedRmCommune={selectedRmCommune}
-            selectedLasCondesSector={selectedLasCondesSector}
+            selectedCommuneSector={selectedCommuneSector}
             onEnterQuadrant={(q) => {
-              if (macroView === "rm" && q === "las_condes") {
-                setMacroView("las_condes_comuna");
-                setSelectedLasCondesSector(null);
+              if (macroView === "rm") {
+                setMacroView(q === "las_condes" ? "las_condes_comuna" : "nunoa_comuna");
+                setSelectedCommuneSector(null);
               } else {
                 switchQuadrant(q);
               }
             }}
             onSelectRmCommune={(name) => setSelectedRmCommune(name)}
-            onSelectLasCondesSector={(name) => setSelectedLasCondesSector(name)}
+            onSelectCommuneSector={(name) => setSelectedCommuneSector(name)}
             onSelectZone={handleSelectZone}
             onMeshesDiscovered={handleMeshesDiscovered}
             onCatalogBuilt={handleCatalogBuilt}
@@ -608,7 +608,7 @@ export function App() {
                   type="button"
                   onClick={() => {
                     setMacroView("las_condes_comuna");
-                    setSelectedLasCondesSector(null);
+                    setSelectedCommuneSector(null);
                   }}
                   className="flex w-full items-center justify-between rounded-lg border border-stone-200/90 bg-[#FAF8F5] px-3.5 py-2.5 text-left transition-[border-color,background-color,transform] duration-150 hover:border-[#C2593F]/45 hover:bg-[#FDF8F6] active:scale-[0.99]"
                 >
@@ -627,15 +627,18 @@ export function App() {
 
                 <button
                   type="button"
-                  onClick={() => switchQuadrant("nunoa")}
+                  onClick={() => {
+                    setMacroView("nunoa_comuna");
+                    setSelectedCommuneSector(null);
+                  }}
                   className="flex w-full items-center justify-between rounded-lg border border-stone-200/90 bg-[#FAF8F5] px-3.5 py-2.5 text-left transition-[border-color,background-color,transform] duration-150 hover:border-[#C2593F]/45 hover:bg-[#FDF8F6] active:scale-[0.99]"
                 >
                   <div>
                     <div className="text-xs font-semibold text-stone-900">
-                      Ñuñoa · Plaza Ñuñoa
+                      Ñuñoa
                     </div>
                     <div className="text-[11px] text-stone-500">
-                      Eje Irarrázaval y entorno Plaza Ñuñoa
+                      Ver mapa comunal y entorno Plaza Ñuñoa
                     </div>
                   </div>
                   <span className="rounded bg-emerald-100/80 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-800">
@@ -660,24 +663,28 @@ export function App() {
                 </div>
               )}
             </div>
-          ) : macroView === "las_condes_comuna" ? (
+          ) : macroView === "las_condes_comuna" || macroView === "nunoa_comuna" ? (
             <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
               <div>
                 <button
                   type="button"
                   onClick={() => {
                     setMacroView("rm");
-                    setSelectedLasCondesSector(null);
+                    setSelectedCommuneSector(null);
                   }}
                   className="font-mono text-[10px] font-medium text-[#C2593F] transition-colors hover:text-[#9F412A]"
                 >
                   ← Región Metropolitana
                 </button>
                 <h2 className="mt-2 text-base font-semibold tracking-tight text-stone-900">
-                  Comuna de Las Condes
+                  {macroView === "las_condes_comuna"
+                    ? "Comuna de Las Condes"
+                    : "Comuna de Ñuñoa"}
                 </h2>
                 <p className="mt-1.5 text-xs leading-relaxed text-stone-500">
-                  Red vial completa de Las Condes con el cuadrante piloto destacado en terracota. Haz click en el sector iluminado para abrir el detalle 3D edificio por edificio.
+                  {macroView === "las_condes_comuna"
+                    ? "Red vial completa de Las Condes con el cuadrante piloto destacado en terracota. Haz click en el sector iluminado para abrir el detalle 3D edificio por edificio."
+                    : "Red vial completa de Ñuñoa con el cuadrante de Plaza Ñuñoa e Irarrázaval destacado en terracota. Haz click en el sector iluminado para abrir el detalle 3D."}
                 </p>
               </div>
 
@@ -687,15 +694,23 @@ export function App() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => switchQuadrant("las_condes")}
+                  onClick={() =>
+                    switchQuadrant(
+                      macroView === "las_condes_comuna" ? "las_condes" : "nunoa"
+                    )
+                  }
                   className="flex w-full items-center justify-between rounded-lg border border-[#C2593F]/35 bg-[#FDF8F6] px-3.5 py-2.5 text-left transition-[border-color,background-color,transform] duration-150 hover:border-[#C2593F]/60 hover:bg-[#FAF0EC] active:scale-[0.99]"
                 >
                   <div>
                     <div className="text-xs font-semibold text-stone-900">
-                      El Golf · Plaza Perú
+                      {macroView === "las_condes_comuna"
+                        ? "El Golf · Plaza Perú"
+                        : "Plaza Ñuñoa · Eje Irarrázaval"}
                     </div>
                     <div className="text-[11px] text-stone-500">
-                      88 volúmenes · PRC, SII y Simulador de Cabida
+                      {macroView === "las_condes_comuna"
+                        ? "88 volúmenes · PRC, SII y Simulador de Cabida"
+                        : "102 volúmenes · PRC Ñuñoa, SII y Simulador"}
                     </div>
                   </div>
                   <span className="rounded bg-emerald-100/80 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-800">
@@ -704,18 +719,20 @@ export function App() {
                 </button>
               </div>
 
-              {selectedLasCondesSector && (
+              {selectedCommuneSector && (
                 <div className="rounded-lg border border-stone-200/80 bg-[#FAF8F5] p-3.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-stone-900">
-                      {selectedLasCondesSector}
+                      {selectedCommuneSector}
                     </span>
                     <span className="rounded bg-stone-200/70 px-2 py-0.5 font-mono text-[10px] font-medium text-stone-600">
                       Próximamente
                     </span>
                   </div>
                   <p className="mt-1.5 text-[11px] leading-relaxed text-stone-500">
-                    Sector de Las Condes listo para conectar su cuadrante 3D y zonas normativas PRC en Trazo.
+                    Sector de{" "}
+                    {macroView === "las_condes_comuna" ? "Las Condes" : "Ñuñoa"} listo
+                    para conectar su cuadrante 3D y zonas normativas PRC en Trazo.
                   </p>
                 </div>
               )}

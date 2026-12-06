@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Loader2,
   MessagesSquare,
+  RefreshCw,
   Send,
   SlidersHorizontal,
   Volume2,
@@ -34,44 +35,195 @@ interface CopilotPanelProps {
   onApplySimulation?: (sim: CopilotSuggestedSimulation) => void;
 }
 
-const LAS_CONDES_PROMPTS = [
-  {
-    tag: "PRC · Isidora",
-    query:
-      "¿Qué permite construir el PRC en Isidora Goyenechea y cuál es la excepción gastronómica?",
-  },
-  {
-    tag: "Sombra · 17:00",
-    query: "¿Cómo afecta la sombra a las 17:00 sobre Plaza Perú desde Don Carlos?",
-  },
-  {
-    tag: "Simular · 12P",
-    query: "Simula un proyecto residencial de 12 pisos aquí y dime qué opinan los vecinos.",
-  },
-  {
-    tag: "Legal · CGR",
-    query: "¿Qué artículos de la LGUC y dictámenes de Contraloría aplican a edificios preexistentes?",
-  },
-];
+interface QuickPrompt {
+  tag: string;
+  query: string;
+}
 
-const NUNOA_PROMPTS = [
-  {
-    tag: "Mod. 18 · Irarrázaval",
-    query: "¿Cuál es el tope de altura de la Modificación 18 en Av. Irarrázaval y qué usos admite?",
-  },
-  {
-    tag: "Sombra · 17:00",
-    query: "¿Cómo proyecta sombra a las 17:00 sobre Plaza Ñuñoa y el barrio Dublé Almeyda?",
-  },
-  {
-    tag: "Simular · 8P",
-    query: "Simula un proyecto mixto de 8 pisos aquí y revisa las prioridades vecinales.",
-  },
-  {
-    tag: "Legal · CGR",
-    query: "¿Qué normas de Ley Chile y Contraloría aplican a permisos en Plaza Ñuñoa?",
-  },
-];
+function buildContextualPrompts(params: {
+  quadrantId: QuadrantId;
+  selectedZone: ZoneCatalogEntry;
+  selectedBuilding: SelectedBuildingInfo | null;
+  simulationPreview: SimulationPreviewState | null;
+  askedQueries: Set<string>;
+  promptPage: number;
+}): QuickPrompt[] {
+  const {
+    quadrantId,
+    selectedZone,
+    selectedBuilding,
+    simulationPreview,
+    askedQueries,
+    promptPage,
+  } = params;
+
+  const isNunoa = quadrantId === "nunoa";
+  const prcCode = selectedZone.prcZone.split(" ")[0];
+  const parkName = isNunoa ? "Plaza Ñuñoa" : "Plaza Perú";
+  const isPark = isParkId(selectedZone.id);
+  const isVacant = Boolean(selectedBuilding?.isVacantLot);
+  const hasBuilding =
+    Boolean(selectedBuilding) &&
+    !isVacant &&
+    !isParkId(selectedBuilding?.buildingId) &&
+    (selectedBuilding?.realHeightM || 0) > 0;
+
+  const pool: QuickPrompt[] = [];
+
+  if (simulationPreview?.active) {
+    pool.push({
+      tag: `Simulación · ${simulationPreview.floors}P`,
+      query: `Evaluando la simulación actual de ${simulationPreview.floors} pisos en ${selectedZone.name}, ¿qué riesgos normativos, viales o vecinales debo resolver ante la DOM?`,
+    });
+  }
+
+  if (isVacant && selectedBuilding) {
+    const targetFloors = Math.max(3, Math.min(selectedZone.maxFloors || 10, 14));
+    pool.push(
+      {
+        tag: `Cabida · ${prcCode}`,
+        query: `¿Cuál es la cabida máxima legal, constructibilidad y ocupación en este terreno de ~${selectedBuilding.footprintM2.toLocaleString("es-CL")} m² en ${selectedZone.name}?`,
+      },
+      {
+        tag: `Simular · ${targetFloors}P`,
+        query: `Simula un proyecto de ${targetFloors} pisos en este terreno de ${selectedZone.name} y evalúa impacto vial y sombra.`,
+      },
+      {
+        tag: "Vecinos · Fricción",
+        query: `¿Qué prioridades vecinales y mitigaciones tempranas conviene considerar antes de presentar un anteproyecto en ${selectedZone.name}?`,
+      },
+      {
+        tag: "DOM · Requisitos",
+        query: `¿Qué exigencias de antejardín, rasante e IMIV aplican a una obra nueva en ${selectedZone.name}?`,
+      }
+    );
+  } else if (isPark) {
+    const altSector = isNunoa ? "Eje Av. Irarrázaval" : "Isidora Norte o Don Carlos";
+    pool.push(
+      {
+        tag: "Protección · AV-Parque",
+        query: `¿Por qué ${parkName} está protegida como Área Verde Comunal y cómo condiciona la altura de las manzanas vecinas?`,
+      },
+      {
+        tag: "Sombra · 17:00",
+        query: `¿Cómo afecta la sombra de la tarde (17:00) sobre ${parkName} y qué sectores colindantes tienen menor rasante?`,
+      },
+      {
+        tag: "Potencial · Entorno",
+        query: `¿En qué manzanas cercanas a ${parkName} (${altSector}) sí existe mayor potencial constructivo sin generar conflicto vecinal?`,
+      },
+      {
+        tag: "Legal · BNUP",
+        query: `¿Qué normas de Ley Chile y dictámenes de Contraloría resguardan los bienes nacionales de uso público como ${parkName}?`,
+      }
+    );
+  } else if (hasBuilding && selectedBuilding) {
+    const remaining =
+      selectedZone.maxFloors > 0
+        ? selectedZone.maxFloors - selectedBuilding.estimatedFloors
+        : 0;
+    const isOver =
+      selectedZone.maxFloors > 0 &&
+      selectedBuilding.estimatedFloors > selectedZone.maxFloors;
+
+    if (isOver) {
+      pool.push({
+        tag: "Preexistente · Art. 62",
+        query: `${selectedBuilding.displayName} tiene ~${selectedBuilding.estimatedFloors} pisos y supera el tope actual de ${selectedZone.maxFloors} pisos (${prcCode}): ¿cómo aplica el Art. 62 de la LGUC si se quisiera intervenir?`,
+      });
+    } else if (remaining >= 3) {
+      pool.push({
+        tag: `Potencial +${remaining}P`,
+        query: `${selectedBuilding.displayName} tiene ~${selectedBuilding.estimatedFloors} pisos frente a un tope de ${selectedZone.maxFloors} pisos: simula una cabida viable en ${selectedZone.name} y evalúa su impacto.`,
+      });
+    } else {
+      pool.push({
+        tag: `Normativa · ${prcCode}`,
+        query: `¿Qué permite desarrollar o remodelar el PRC en ${selectedBuilding.displayName} (${selectedZone.name}) y qué incentivos aplican?`,
+      });
+    }
+  } else {
+    const simFloors = Math.max(3, Math.min(selectedZone.maxFloors || 8, 12));
+    const simUse =
+      selectedZone.allowedUses.find((u) => u !== "area_verde") || "mixto";
+    pool.push(
+      {
+        tag: `PRC · ${prcCode}`,
+        query: `¿Qué permite construir exactamente ${selectedZone.name} (${prcCode}), cuál es su constructibilidad y qué incentivos tiene?`,
+      },
+      {
+        tag: `Simular · ${simFloors}P`,
+        query: `Simula un proyecto de uso ${simUse} de ${simFloors} pisos en ${selectedZone.name} y dime si cumple con el PRC y qué opinan los vecinos.`,
+      }
+    );
+  }
+
+  // Contextual CChC / developer / municipal follow-up pool
+  if (!isPark) {
+    if (selectedZone.gastronomySetbackException) {
+      pool.push({
+        tag: "Gastronomía · Placa",
+        query: `¿Cómo funciona la excepción de antejardín gastronómico y el incentivo de +1 piso por placa comercial en ${selectedZone.name}?`,
+      });
+    }
+    if (isNunoa) {
+      pool.push({
+        tag: "Mod. 18 · Irarrázaval",
+        query:
+          "¿Cómo cambia el potencial inmobiliario entre la Modificación 18 en Av. Irarrázaval (15P) y el barrio protegido Dublé Almeyda (3P)?",
+      });
+    }
+    pool.push(
+      {
+        tag: "Avalúo · UF/m²",
+        query: `¿Cómo se compara el valor estimado de suelo (~${selectedZone.estimatedAppraisalUfM2} UF/m²) de ${selectedZone.name} frente al resto del cuadrante?`,
+      },
+      {
+        tag: "Sombra · 17:00",
+        query: `Muestra el sol a las 17:00 y explica cómo controlar conos de sombra desde ${selectedZone.name} hacia ${parkName}.`,
+      },
+      {
+        tag: "Vial · IMIV",
+        query: `¿En qué casos un proyecto en ${selectedZone.name} gatilla Informe de Mitigación de Impacto Vial (IMIV) y qué mitigaciones exige?`,
+      },
+      {
+        tag: "Vecinos · Consenso",
+        query: `¿Qué buscan los vecinos de ${selectedZone.name} y qué diseño tiene menor fricción comunitaria?`,
+      },
+      {
+        tag: "Legal · CGR",
+        query: `¿Qué normas de Ley Chile y dictámenes de Contraloría son clave al tramitar permisos DOM en ${isNunoa ? "Ñuñoa" : "Las Condes"}?`,
+      }
+    );
+  }
+
+  // Deduplicate by query and skip prompts already asked in the current chat
+  const seen = new Set<string>();
+  const fresh = pool.filter((item) => {
+    const key = item.query.trim().toLowerCase();
+    if (seen.has(key) || askedQueries.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+
+  const source =
+    fresh.length >= 4
+      ? fresh
+      : pool.filter((item) => {
+          const key = item.query.trim().toLowerCase();
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+
+  if (source.length <= 4) return source;
+  const start = (promptPage * 4) % source.length;
+  const rotated: QuickPrompt[] = [];
+  for (let i = 0; i < 4; i++) {
+    rotated.push(source[(start + i) % source.length]);
+  }
+  return rotated;
+}
 
 export function CopilotPanel({
   quadrantId,
@@ -90,10 +242,34 @@ export function CopilotPanel({
   const [loading, setLoading] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [messages, setMessages] = useState<CopilotMessage[]>([]);
+  const [promptPage, setPromptPage] = useState(0);
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const activeAudioUrlRef = useRef<string | null>(null);
 
-  const quickPrompts = quadrantId === "nunoa" ? NUNOA_PROMPTS : LAS_CONDES_PROMPTS;
+  useEffect(() => {
+    setPromptPage(0);
+  }, [quadrantId, selectedZone.id, selectedBuilding?.buildingId]);
+
+  const askedQueries = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of messages) {
+      if (m.role === "user") set.add(m.text.trim().toLowerCase());
+    }
+    return set;
+  }, [messages]);
+
+  const quickPrompts = useMemo(
+    () =>
+      buildContextualPrompts({
+        quadrantId,
+        selectedZone,
+        selectedBuilding,
+        simulationPreview,
+        askedQueries,
+        promptPage,
+      }),
+    [quadrantId, selectedZone, selectedBuilding, simulationPreview, askedQueries, promptPage]
+  );
 
   const stopSpeaking = useCallback(() => {
     if (activeAudioRef.current) {
@@ -304,13 +480,24 @@ export function CopilotPanel({
           {chatInputForm}
 
           <div>
-            <div className="mb-1.5 font-mono text-[10px] uppercase tracking-wider text-stone-400">
-              Ideas para empezar
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-stone-400">
+                Preguntas sugeridas · {selectedBuilding?.displayName || selectedZone.name}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPromptPage((p) => p + 1)}
+                className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] text-stone-500 transition-colors hover:text-[#C2593F]"
+                title="Mostrar otras preguntas sugeridas"
+              >
+                <RefreshCw className="h-2.5 w-2.5" />
+                Otras ideas
+              </button>
             </div>
             <div className="divide-y divide-stone-200/70 border-y border-stone-200/70">
-              {quickPrompts.map((item) => (
+              {quickPrompts.map((item, idx) => (
                 <button
-                  key={item.tag}
+                  key={`${item.tag}-${idx}`}
                   type="button"
                   onClick={() => askQuestion(item.query)}
                   className="group flex w-full items-start justify-between gap-2.5 py-2.5 text-left transition-colors duration-150 hover:bg-[#FAF8F5] active:scale-[0.99]"

@@ -407,30 +407,41 @@ export async function answerTerritorialQuestion(
 
   const searchTerms = buildSearchTerms(input.question, effectiveZone);
   const qLowerForWeb = input.question.toLowerCase();
-  const shouldUseFirecrawl =
-    Boolean(config.firecrawlApiKey) &&
-    /ordenanza|modificaci|obra|tramit|trámit|municipal|proyecto|noticias|prc|precio|uf|mercado|seia|inmobiliari|arriendo|venta/.test(
+  const isMarketQuery =
+    /arriend|alquil|precio|mercado|venta|uf\/m|valor promedio|rentabilidad|inmobiliari/.test(
+      qLowerForWeb
+    ) &&
+    !/prc|plan regulador|ley|contralor|permiso|dom|rasante|antejard|lguc|oguc|art[ií]culo/.test(
       qLowerForWeb
     );
+  const shouldUseFirecrawl =
+    Boolean(config.firecrawlApiKey) &&
+    (isMarketQuery ||
+      /ordenanza|modificaci|obra|tramit|trámit|municipal|proyecto|noticias|prc|precio|uf|mercado|seia|inmobiliari|arriendo|venta/.test(
+        qLowerForWeb
+      ));
   const shouldUseArticles =
+    !isMarketQuery &&
     Boolean(config.cromaApiKey) &&
     /art[ií]culo|art\.\s*\d+|preexistente|rasante|imiv|aportes|distanciamiento|antejard|lguc|oguc|62/.test(
       qLowerForWeb
     );
 
   const communeName = activeQuadrant === "nunoa" ? "Ñuñoa" : "Las Condes";
-  const firecrawlQuery = `${input.question.trim()} ${communeName} Plan Regulador`.slice(0, 120);
+  const firecrawlQuery = isMarketQuery
+    ? `${input.question.trim()} ${communeName} Chile UF m2`.slice(0, 120)
+    : `${input.question.trim()} ${communeName} Plan Regulador`.slice(0, 120);
 
   const [leyRes, articlesRes, cgrRes, fcRes] = await Promise.all([
-    searchLeyChile(searchTerms),
+    isMarketQuery ? Promise.resolve(null) : searchLeyChile(searchTerms),
     shouldUseArticles ? searchLeyChileArticles(searchTerms, { perPage: 3 }) : Promise.resolve(null),
-    searchContraloria(searchTerms),
+    isMarketQuery ? Promise.resolve(null) : searchContraloria(searchTerms),
     shouldUseFirecrawl ? searchFirecrawl(firecrawlQuery, { limit: 4 }) : Promise.resolve(null),
   ]);
 
   const webHits: CromaSourceHit[] =
     fcRes && fcRes.ok && Array.isArray(fcRes.items)
-      ? fcRes.items.slice(0, 2).map((item) => ({
+      ? fcRes.items.slice(0, isMarketQuery ? 3 : 2).map((item) => ({
           source: "Web Municipal",
           title: item.title,
           identifier: item.domain,
@@ -440,12 +451,12 @@ export async function answerTerritorialQuestion(
       : [];
 
   const sources: CromaSourceHit[] = [
-    ...(leyRes.ok ? extractCromaHits(leyRes.data, "Ley Chile") : []),
-    ...(articlesRes && articlesRes.ok ? extractCromaHits(articlesRes.data, "Ley Chile (Art.)") : []),
-    ...(cgrRes.ok ? extractCromaHits(cgrRes.data, "Contraloría") : []),
     ...webHits,
+    ...(leyRes && leyRes.ok ? extractCromaHits(leyRes.data, "Ley Chile") : []),
+    ...(articlesRes && articlesRes.ok ? extractCromaHits(articlesRes.data, "Ley Chile (Art.)") : []),
+    ...(cgrRes && cgrRes.ok ? extractCromaHits(cgrRes.data, "Contraloría") : []),
   ];
-  const cromaLiveUsed = Boolean(leyRes.ok || cgrRes.ok || articlesRes?.ok);
+  const cromaLiveUsed = Boolean((leyRes && leyRes.ok) || (cgrRes && cgrRes.ok) || articlesRes?.ok);
 
   const fallbackSelection = inferHighlightsFromQuestion(
     input.question,
@@ -457,27 +468,35 @@ export async function answerTerritorialQuestion(
   if (isLlmConfigured()) {
     const compactCatalog = scopedZones.map((z) => ({
       id: z.id,
-      name: z.name,
-      prc: z.prcZone.split(" ")[0],
-      maxP: z.maxFloors,
-      maxH: z.maxHeightM,
-      far: z.floorAreaRatio,
-      uses: z.allowedUses,
-      ufM2: z.estimatedAppraisalUfM2,
-      gastroExc: z.gastronomySetbackException,
-      comInc: z.commerceIncentiveFloor,
+      nombre: z.name,
+      zonaPrc: z.prcZone,
+      pisosMax: z.maxFloors,
+      alturaMaxM: z.maxHeightM,
+      constructibilidadMax: z.floorAreaRatio,
+      ocupacionMaxPct: Math.round(z.occupancyMax * 100),
+      rasanteGrados: z.rasanteDeg,
+      antejardinMinM: z.frontSetbackM,
+      usosPermitidos: z.allowedUses,
+      avaluoEstUfM2: z.estimatedAppraisalUfM2,
+      excepcionAntejardinGastronomia: z.gastronomySetbackException
+        ? "Permite ocupar el antejardín en 1er piso para terrazas/restaurantes"
+        : "No aplica",
+      incentivoPlacaComercial: z.commerceIncentiveFloor
+        ? "+1 piso (+4 m) por placa comercial continua en 1er piso"
+        : "No aplica",
+      ...(z.pedestrianOpeningM > 0 ? { aperturaPeatonalMinM: z.pedestrianOpeningM } : {}),
     }));
 
     const meaningfulMeshes = (input.availableMeshNames || scopedZones.map((z) => z.id))
       .filter((name) => !/^element\.\d+$/i.test(name) && !/^objeto_\d+$/i.test(name))
       .slice(0, 32);
 
-    const compactSources = sources.slice(0, 6).map((s) => ({
+    const compactSources = sources.slice(0, 8).map((s) => ({
       src: s.source,
       title: s.title.slice(0, 85),
       id: s.identifier,
       date: s.date,
-      excerpt: s.excerpt?.slice(0, 140),
+      excerpt: s.excerpt?.slice(0, 180),
     }));
 
     const promptPayload = {
@@ -516,7 +535,7 @@ export async function answerTerritorialQuestion(
         {
           role: "system",
           content:
-            `Eres Trazo, copiloto territorial 3D de ${communeName} (Santiago). Responde en español claro en JSON válido: {"answer":"string máx 120 palabras","highlightIds":["ids de meshes o zones"],"suggestedLayer":"prc|landuse|appraisal|participation","keyTakeaways":["máx 3 bullets"],"flyToId":"id opcional de mesh/zone si conviene enfocar la cámara","suggestedSunHour":number|null,"suggestedSimulation":{"zoneId":"id","floors":number,"coveragePct":number,"landUse":"oficinas|residencial|comercio|mixto","groundFloorCommerce":boolean}|null}. Incluye suggestedSunHour (entre 8 y 19) solo si preguntan por sombras u hora del día; incluye suggestedSimulation solo si piden simular/probar una cabida o proyecto.`,
+            `Eres Trazo, copiloto territorial 3D de ${communeName} (Santiago). Responde en JSON válido: {"answer":"string máx 120 palabras","highlightIds":["ids de meshes o zones"],"suggestedLayer":"prc|landuse|appraisal|participation","keyTakeaways":["máx 3 bullets"],"flyToId":"id opcional de mesh/zone si conviene enfocar la cámara","suggestedSunHour":number|null,"suggestedSimulation":{"zoneId":"id","floors":number,"coveragePct":number,"landUse":"oficinas|residencial|comercio|mixto","groundFloorCommerce":boolean}|null}. Redacta answer y keyTakeaways en español chileno natural y claro, apto para leerse en voz alta al usuario final: NUNCA menciones nombres de campos internos, valores booleanos (true/false), identificadores con guión bajo ni siglas en inglés como "FAR" (di siempre "constructibilidad"). Usa los IDs exactos solo dentro de highlightIds, flyToId y suggestedSimulation.zoneId. Incluye suggestedSunHour (entre 8 y 19) solo si preguntan por sombras u hora del día; incluye suggestedSimulation solo si piden simular/probar una cabida o proyecto.`,
         },
         ...historyMessages,
         {
@@ -871,7 +890,7 @@ export async function optimizeSimulatedProject(
       messages: [
         {
           role: "system",
-          content: `Eres arquitecto revisor DOM en ${targetZone.quadrant === "nunoa" ? "Ñuñoa" : "Las Condes"}. Explica en 2 frases claras (máx 60 palabras, español) la diferencia entre el escenario de máxima cabida y el de consenso vecinal.`,
+          content: `Eres arquitecto revisor DOM en ${targetZone.quadrant === "nunoa" ? "Ñuñoa" : "Las Condes"}. Explica en 2 frases claras (máx 60 palabras, español chileno natural para usuario final, sin nombres de variables, true/false ni siglas en inglés como FAR) la diferencia entre el escenario de máxima cabida y el de consenso vecinal.`,
         },
         {
           role: "user",
@@ -1049,7 +1068,7 @@ export async function analyzeNeighborhoodConsensus(
         {
           role: "system",
           content:
-            'Eres mediador urbano CChC entre inmobiliarias, DOM y vecinos en Santiago de Chile. Cruza la cabida simulada con los comentarios vecinales reales y responde en JSON estricto: {"frictionLevel":"Bajo|Moderado|Alto","alignedPriorities":["máx 2"],"tensionPoints":["máx 2"],"earlyAgreements":["máx 3 mitigaciones concretas y negociables"],"summary":"1 frase ejecutiva","citizenPitch":"explicación en lenguaje simple sin tecnicismos para vecinos, máx 55 palabras"}.',
+            'Eres mediador urbano CChC entre inmobiliarias, DOM y vecinos en Santiago de Chile. Cruza la cabida simulada con los comentarios vecinales reales y responde en JSON estricto: {"frictionLevel":"Bajo|Moderado|Alto","alignedPriorities":["máx 2"],"tensionPoints":["máx 2"],"earlyAgreements":["máx 3 mitigaciones concretas y negociables"],"summary":"1 frase ejecutiva","citizenPitch":"explicación en lenguaje simple sin tecnicismos para vecinos, máx 55 palabras"}. Redacta todos los textos en español chileno natural sin nombres de campos internos, true/false ni siglas en inglés.',
         },
         {
           role: "user",
@@ -1060,10 +1079,15 @@ export async function analyzeNeighborhoodConsensus(
               pisos: input.floors,
               ocupacionPct: input.coveragePct,
               uso: input.landUse,
-              placaComercial: input.groundFloorCommerce,
-              estadoPrc: sim.status,
+              placaComercial: input.groundFloorCommerce ? "sí" : "no",
+              estadoPrc:
+                sim.status === "violation"
+                  ? "incumple"
+                  : sim.status === "warning"
+                    ? "al límite"
+                    : "cumple",
               viajesDia: sim.impact.estimatedDailyTrips,
-              requiereImiv: sim.impact.requiresImiv,
+              requiereImiv: sim.impact.requiresImiv ? "sí" : "no",
               riesgoSombra: sim.impact.shadowRisk,
             },
             prioridadesTop: topPriorities.slice(0, 4),
